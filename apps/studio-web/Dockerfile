@@ -14,12 +14,13 @@ RUN printf '%s' "$SOURCE_SHA" > dist/source-sha
 
 # --- dev stage ---
 FROM ${NODE_IMAGE} AS dev
-RUN groupadd --gid 1000 appuser || true && useradd --uid 1000 --gid 1000 --create-home appuser || true
+# The node images already own uid/gid 1000 as `node`; Vite also writes its cache to node_modules.
 WORKDIR /app
-COPY apps/studio-web/package.json apps/studio-web/package-lock.json ./
+RUN chown node:node /app
+USER node
+COPY --chown=node:node apps/studio-web/package.json apps/studio-web/package-lock.json ./
 RUN npm ci
-COPY --chown=appuser:appuser apps/studio-web .
-USER appuser
+COPY --chown=node:node apps/studio-web .
 EXPOSE 5173
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
 

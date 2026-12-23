@@ -12,9 +12,22 @@
 !**/.env.*.example
 **/.env.example/**
 **/.env.*.example/**
+**/*.p12
+**/*.pfx
+**/*.jks
+**/.pypirc
+**/.pgpass
+**/.git-credentials
+**/.docker/
+**/.kube/
+**/.azure/
+**/id_rsa*
+**/id_ed25519*
 
+# Generated media wherever ARTIFACT_ROOT resolves to; the tracked placeholder is not media.
+**/data/artifacts/*
+!**/data/artifacts/.gitkeep
 data/
-apps/api/data/artifacts/
 apps/worker-orchestrator/data/
 .git
 .venv/

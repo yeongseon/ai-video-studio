@@ -50,6 +50,10 @@ def _ignored(path: str, rules: str) -> bool:
     ".aws/credentials", "nested/.aws/credentials", ".ssh/id_rsa", "nested/.ssh/id_rsa",
     "operator.env", "nested/operator.env", ".npmrc", "nested/.npmrc",
     "apps/api/data/artifacts/video.mp4", "apps/worker-orchestrator/data/audio.wav",
+    "data/artifacts/7/render/output.mp4", "packages/creator-service/data/artifacts/7/scene.png",
+    "tests/data/artifacts/video.mp4", "client.p12", "nested/client.pfx", "nested/store.jks",
+    ".pypirc", "nested/.pgpass", ".git-credentials", "nested/.docker/config.json",
+    "nested/.kube/config", "nested/.azure/accessTokens.json", "nested/id_rsa", "id_ed25519",
 ])
 def test_excludes_secrets_and_non_build_content_when_context_is_root(path: str) -> None:
     # Given the root context rules (absence means no filtering).
@@ -85,7 +89,10 @@ def test_matcher_when_applying_supported_docker_semantics(rules: str, path: str,
 
 @pytest.mark.parametrize("pattern", [
     "**/*.pem", "**/*.key", "**/.netrc", "**/secrets/", "**/.aws/", "**/.ssh/",
-    "**/*.env", "**/.npmrc", "apps/api/data/artifacts/", "apps/worker-orchestrator/data/",
+    "**/*.env", "**/.npmrc", "**/data/artifacts/*\n!**/data/artifacts/.gitkeep",
+    "apps/worker-orchestrator/data/",
+    "**/*.p12", "**/*.pfx", "**/*.jks", "**/.pypirc", "**/.pgpass", "**/.git-credentials",
+    "**/.docker/", "**/.kube/", "**/.azure/", "**/id_rsa*", "**/id_ed25519*",
 ])
 def test_credential_patterns_have_no_tracked_matches(pattern: str) -> None:
     # Given the complete tracked inventory rather than a developer's working tree.
@@ -131,6 +138,34 @@ def test_copy_sources_and_descendants_survive_when_using_root_context() -> None:
             assert any(tracked), source
             for path in filter(None, tracked):
                 assert not _ignored(path, rules), path
+
+
+def test_every_credential_rule_of_the_ignore_file_is_checked_against_the_inventory() -> None:
+    # Given the rules above the generic build output rules, and the evidence list of the test above.
+    rules = (ROOT / ".dockerignore").read_text().split("\n.git\n", 1)[0].splitlines()
+    checked = {
+        line for mark in test_credential_patterns_have_no_tracked_matches.pytestmark
+        for pattern in mark.args[1] for line in pattern.splitlines()
+    }
+    # Then only the `.env` family (it keeps the tracked examples) and the root data tree, whose
+    # `.gitkeep` is no build input, are outside that list.
+    unchecked = {rule for rule in rules if rule and not rule.startswith("#")} - checked
+    assert {rule for rule in unchecked if ".env" not in rule} == {"data/"}
+
+
+def test_every_ignore_file_is_read_by_a_build() -> None:
+    # Given the tracked ignore files and the contexts of every Compose build.
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.dockerignore"], cwd=ROOT, env={"GIT_MASTER": "1"},
+        capture_output=True, text=True, check=True,
+    ).stdout.split("\0")
+    contexts = {
+        context for compose in ROOT.glob("docker-compose*.yml")
+        for context in re.findall(r"^\s+context: (\S+)$", compose.read_text(), re.MULTILINE)
+    }
+    # Then each one sits at the root of a context; Docker reads no other.
+    assert contexts
+    assert [path for path in filter(None, tracked) if str(Path(path).parent) not in contexts] == []
 
 
 def test_copy_contract_ignores_untracked_local_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

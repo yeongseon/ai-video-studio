@@ -497,6 +497,16 @@ jobs:
         run: docker build --target runtime -f apps/api/Dockerfile .
       - name: Build Studio Web runtime image
         run: docker build --target runtime -f apps/studio-web/Dockerfile .
+      - name: Build the Studio Web developer image and serve from it as a non-root user
+        run: |
+          docker build --target dev -f apps/studio-web/Dockerfile -t studio-web-dev .
+          test "$(docker run --rm studio-web-dev id -u)" = 1000
+          docker run -d --name studio-web-dev -e VITE_DEV_HOST=0.0.0.0 studio-web-dev
+          if ! timeout 60 bash -c "until docker exec studio-web-dev node -e \"fetch('http://127.0.0.1:5173/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\"; do sleep 1; done"; then
+            docker logs studio-web-dev
+            exit 1
+          fi
+          docker rm -f studio-web-dev
       - name: Build Worker runtime image
         run: |
           docker build --target runtime -f apps/worker-orchestrator/Dockerfile -t first-short-worker-runtime .

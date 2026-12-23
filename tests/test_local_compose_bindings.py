@@ -20,6 +20,14 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 MINIMUM: Final = (2, 24, 4)  # `ports: !override`, the minimum the local server guide documents
 BASE_FILE: Final = "docker-compose.yml"
 LOCAL_FILES: Final = (BASE_FILE, "docker-compose.local-server.yml")
+# Every shipped Compose file, merged the way its header documents.
+STACKS: Final = {
+    "base": (BASE_FILE,),
+    "local": LOCAL_FILES,
+    "dev": (BASE_FILE, "docker-compose.dev.yml"),
+    "e2e": (BASE_FILE, "docker-compose.e2e.yml"),
+    "scaled": (BASE_FILE, "docker-compose.scaled-workers.yml"),
+}
 SYNTHETIC_ENV: Final = (
     "POSTGRES_DB=bindings_test\nPOSTGRES_USER=bindings_test\n"
     "POSTGRES_PASSWORD=synthetic-only\nAPI_KEY=synthetic-only\n"
@@ -168,6 +176,40 @@ def test_checker_rejects_ingress_mutations(
     # When checking the mutated inventory, then it must fail for that service.
     with pytest.raises(AssertionError, match=name):
         assert_private_services(mutated)
+
+
+def test_every_compose_file_at_the_root_belongs_to_a_checked_stack() -> None:
+    shipped = {path.name for pattern in ("docker-compose*.y*ml", "compose*.y*ml") for path in ROOT.glob(pattern)}
+    assert shipped == {name for files in STACKS.values() for name in files}
+
+
+@pytest.mark.parametrize("files", STACKS.values(), ids=STACKS)
+def test_every_shipped_stack_stays_private(compose: str, tmp_path: Path, files: tuple[str, ...]) -> None:
+    # Given a stack with every profile enabled, when checking it, then nothing leaves loopback.
+    assert_private_services(merged_config(compose, tmp_path / "stack", files, SYNTHETIC_ENV))
+
+
+@pytest.mark.parametrize("files", STACKS.values(), ids=STACKS)
+@pytest.mark.parametrize("unsafe", ['ports: ["9999:9999"]', "network_mode: host"], ids=["wildcard", "host-network"])
+def test_an_unsafe_service_added_to_any_compose_file_is_rejected(
+    compose: str, tmp_path: Path, files: tuple[str, ...], unsafe: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given copies of the stack where only its last file gained an unsafe service.
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in files:
+        shutil.copyfile(ROOT / name, source / name)
+    edited = source / files[-1]
+    text = edited.read_text(encoding="utf-8")
+    assert text.count("\nservices:\n") + text.startswith("services:\n") == 1
+    edited.write_text(
+        text.replace("services:\n", f"services:\n  intruder:\n    image: scratch\n    {unsafe}\n", 1),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", source)
+    # When the real merge is checked, then it fails for that service.
+    with pytest.raises((AssertionError, ValueError), match="intruder|does not appear to be an IPv4"):
+        assert_private_services(merged_config(compose, tmp_path / "stack", files, SYNTHETIC_ENV))
 
 
 def test_shipped_local_example_keeps_a_direct_compose_run_private(compose: str, tmp_path: Path) -> None:
