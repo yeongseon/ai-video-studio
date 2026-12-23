@@ -10,7 +10,7 @@ jobs:
   # Pull-request-only impact classifier. Unknown paths are treated as high risk.
   # All jobs run unconditionally on main push (release candidate validation).
   impact:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       docs: ${{ steps.detect.outputs.docs }}
       code: ${{ steps.detect.outputs.code }}
@@ -31,7 +31,7 @@ jobs:
         run: python3 scripts/ci_impact.py "$BASE_SHA" "$HEAD_SHA"
 
   hygiene:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +46,7 @@ jobs:
   docs:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.docs == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,7 +86,7 @@ jobs:
   restore-drill:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.restore == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
   lint:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -156,7 +156,7 @@ jobs:
   test:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16.16-alpine@sha256:0adbf25a9e96d38823bb813f3ac0ed41fadb665c88f1df7fe6dbfb060cbdc106
@@ -235,7 +235,7 @@ jobs:
   test-worker:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.worker == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16.16-alpine@sha256:0adbf25a9e96d38823bb813f3ac0ed41fadb665c88f1df7fe6dbfb060cbdc106
@@ -272,7 +272,7 @@ jobs:
   first-short-runtime:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.first_short == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -352,7 +352,7 @@ jobs:
   worker-topology-runtime:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.worker == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -438,7 +438,7 @@ jobs:
   docker:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.docker == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Quick Start smoke check without a local env file
@@ -564,7 +564,7 @@ jobs:
       - first-short-runtime
       - worker-topology-runtime
       - docker
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Require classifier and every selected validation job

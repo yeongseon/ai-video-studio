@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- CI and CD run on the named `ubuntu-24.04` runner image instead of `ubuntu-latest`, which GitHub moved to 26.04 where the pinned Playwright cannot install Chromium; a workflow test rejects floating runner labels (#1131).
 - `StorageReadError` is hashable by identity like the other storage exceptions (`eq=False` on its dataclass), so two read failures with the same `kind` are distinct set members instead of raising `unhashable type` (#1122).
 - A delivery that fails or is rejected before it calls the provider ends its quota reservation from the durable attempt history, so a retry no longer cancels the spend an earlier provider attempt still owes (#1026); a failed delivery with a synthetic `run-<id>` task id finalizes its reservation too (#1027), and a redelivery rejected by the stage guard keeps the failure reason already recorded on the task (#1028).
 - OpenTelemetry Console and OTLP exports now redact log bodies, derived chained exceptions and string extras before exporting, and redact span exception-event attributes and status descriptions; redaction failures fail closed without changing JSON stream logging or metrics (#1058).
