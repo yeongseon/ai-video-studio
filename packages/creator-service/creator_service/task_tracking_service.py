@@ -144,9 +144,12 @@ class TaskTrackingService:
         row = await self.storage.finish_if_claimed(celery_task_id, token, "success")
         return RunTask.from_row(row) if row is not None else None
 
-    async def mark_rejected_if_claimed(self, celery_task_id: str, token: str) -> RunTask | None:
+    async def mark_rejected_if_claimed(
+        self, celery_task_id: str, token: str,
+        code: str = "rejected", message: str = "stage_guard",
+    ) -> RunTask | None:
         row = await self.storage.finish_if_claimed(
-            celery_task_id, token, "rejected", "rejected", "stage_guard",
+            celery_task_id, token, "rejected", code, message,
         )
         return RunTask.from_row(row) if row is not None else None
 
@@ -274,7 +277,7 @@ class TaskTrackingService:
         return RunTask.from_row(row) if row is not None else None
 
     async def mark_rejected(
-        self, celery_task_id: str, reason: str = "stage_guard"
+        self, celery_task_id: str, reason: str = "stage_guard", code: str = "rejected"
     ) -> RunTask | None:
         """Mark a task as rejected when it cannot proceed (e.g. stage guard failure).
 
@@ -288,7 +291,7 @@ class TaskTrackingService:
             task["id"],
             "rejected",
             finished_at=datetime.now(timezone.utc),
-            error_code="rejected",
+            error_code=code,
             error_message=reason,
         )
         return RunTask.from_row(row) if row is not None else None
