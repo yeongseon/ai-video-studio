@@ -83,7 +83,11 @@ def run_server(
                             Event().wait(0.02)
                     # When a real HTTP exception is re-raised to Uvicorn, then another
                     # request supplies both credential-shaped and ordinary query data.
-                    assert client.get("/logging-probe", timeout=2).status_code == 500
+                    # Uvicorn closes the connection after a failed application call, so it must
+                    # not be reused: the close can race with the next request.
+                    assert client.get(
+                        "/logging-probe", timeout=2, headers={"Connection": "close"},
+                    ).status_code == 500
                     assert client.get(
                         "/healthz?token=sk-EXAMPLEQUERY1234567890abcd&api_key=sk-EXAMPLEQ2"
                         "&ordinary=private-query-value", timeout=2,
