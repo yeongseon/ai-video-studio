@@ -14,6 +14,11 @@ from pathlib import Path
 
 from restore_drill_process import DrillError, TIMEOUT, child_environment, docker_environment, docker, run, worker_state_environment
 
+READY_TIMEOUT = 60
+PROBE_TIMEOUT = 10
+# The drill only calls its own API on loopback, with synthetic keys: an exported proxy, which
+# urllib would use for 127.0.0.1 without a matching no_proxy, must never see that traffic.
+LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 IMAGE_DIGEST = re.compile(r"[^@]+@sha256:([0-9a-f]{64})\Z")
 
 
@@ -31,9 +36,13 @@ class RuntimeFixture:
 
 
 def wait_for_postgres(container: str) -> None:
-    for _ in range(60):
-        if subprocess.run(["docker", "exec", container, "pg_isready", "-U", "restore"], env=docker_environment(), capture_output=True, check=False).returncode == 0:
-            return
+    deadline = time.monotonic() + READY_TIMEOUT
+    while time.monotonic() < deadline:
+        try:
+            if subprocess.run(["docker", "exec", container, "pg_isready", "-U", "restore"], env=docker_environment(), capture_output=True, check=False, timeout=PROBE_TIMEOUT).returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            pass  # A hung probe is one that did not succeed; the deadline still ends the wait.
         time.sleep(1)
     raise DrillError("postgres did not become ready")
 
@@ -276,7 +285,7 @@ def wait_for_api(port: int, process: subprocess.Popen[bytes], log_path: Path) ->
 def api_request(port: int, path: str, headers: dict[str, str]) -> tuple[int, bytes]:
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with LOOPBACK.open(request, timeout=20) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()

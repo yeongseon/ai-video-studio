@@ -103,7 +103,7 @@ jobs:
           pip install -c constraints.txt -e packages/creator-provider
           pip install -c constraints.txt -e packages/creator-service
       - name: Test backup manifest boundaries
-        run: python3 -m pytest tests/test_restore_verify.py tests/test_restore_verify_symlinks.py tests/test_restore_verify_target.py tests/test_restore_secret_fingerprint.py tests/test_restore_database_negative.py -v
+        run: python3 -m pytest tests/test_restore_verify.py tests/test_restore_verify_symlinks.py tests/test_restore_verify_target.py tests/test_restore_secret_fingerprint.py tests/test_restore_database_negative.py tests/test_restore_drill_parent.py -v
       - name: Build immutable application release manifest
         run: |
           docker run -d --name restore-registry -p 127.0.0.1:5000:5000 registry:2

@@ -85,6 +85,6 @@ def cleanup_containers(planned: tuple[str, str], created: list[str], nonce: str)
             print(f"restore drill cleanup query failed for {name}: {error}", file=os.sys.stderr)
     if owned:
         try:
-            subprocess.run(["docker", "rm", "-f", *owned], env=docker_environment(), capture_output=True, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            print(f"restore drill container cleanup failed: {error}", file=os.sys.stderr)
+            docker("rm", "-f", *owned)
+        except (DrillError, OSError, subprocess.TimeoutExpired) as error:
+            print(f"restore drill container cleanup failed, remove {' '.join(owned)} by hand: {error}", file=os.sys.stderr)
