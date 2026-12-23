@@ -97,6 +97,11 @@ pinned under the temporary drill root. The drill refuses either existing planned
 container name before startup; cleanup removes successful starts, and recovers a
 failed start only by matching its exact name and per-run `restore-drill.run` nonce
 label, removing the returned container IDs rather than an unproven name.
+A removal that Docker refuses is reported with the container names to remove by hand.
+Every Docker call is bounded by a timeout, and the drill's own loopback requests
+ignore an exported `http_proxy`. A throwaway `HOME` for the non-Docker children was
+considered and rejected: Python user-site packages and git's `safe.directory` live
+there, and the drill already pins every database, broker and storage destination.
 
 ```bash
 python3 -m pytest tests/test_restore_verify.py -q
