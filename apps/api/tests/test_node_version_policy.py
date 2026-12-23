@@ -24,8 +24,13 @@ END_OF_LIFE: Final = {
 SUPPORTED_MAJORS: Final = frozenset(major for major, end in END_OF_LIFE.items() if end > REVIEWED)
 EXACT_VERSION: Final = re.compile(r"(?P<major>\d+)\.\d+\.\d+")
 NODE_IMAGE: Final = re.compile(r"node:(?P<version>\d+\.\d+\.\d+)-bookworm-slim@sha256:(?P<digest>[0-9a-f]{64})")
-# A command position: the start of a line, or after a separator, an assignment or `sudo`.
-NODE_COMMAND: Final = re.compile(r"(?m)(?:^|[;&|(]|\bsudo)\s*(?:\w+=\S*\s+)*(?:npm|npx|node|corepack)\s")
+# A command position: the start of a line, or after a separator, a shell keyword or a wrapper.
+NODE_COMMAND: Final = re.compile(
+    r"(?m)(?:^|[;&|(!]|\b(?:sudo|if|then|else|elif|while|until|do|time|env|exec|xargs))\s*"
+    r"(?:\w+=\S*\s+)*(?:npm|npx|node|corepack)\s"
+)
+# `docker exec` and `docker run` use the image's own Node, which the Dockerfile pins.
+IN_CONTAINER: Final = re.compile(r"\bdocker\s+(?:exec|run)\b[^\n&|;]*")
 RUNTIME_IMAGE: Final = re.compile(r"(?:docker\.io/)?nginxinc/nginx-unprivileged:\S+")
 
 
@@ -93,8 +98,7 @@ def _node_setup_problems(jobs: dict[str, dict]) -> list[str]:
                 if options.get("node-version-file") != ".node-version" or "node-version" in options:
                     problems.append(f"{name}: setup-node does not read .node-version")
                 ready = True
-            # `docker exec` and `docker run` use the image's own Node, which the Dockerfile pins.
-            script = "\n".join(line for line in str(step.get("run", "")).splitlines() if "docker " not in line)
+            script = IN_CONTAINER.sub("", str(step.get("run", "")))
             if NODE_COMMAND.search(script) and not ready:
                 problems.append(f"{name}: Node tooling runs without setup-node")
     return problems
@@ -113,11 +117,16 @@ def test_every_job_that_runs_node_tooling_reads_the_version_file(path: Path) -> 
     [{"run": "npm ci"}],
     [{"run": "cd apps/studio-web && npx tsc"}],
     [{"run": "CI=true npm test"}],
+    [{"run": "if ! npm ci; then exit 1; fi"}],
+    [{"run": "for i in 1 2; do npm test && break; done"}],
+    [{"run": "time env CI=1 npm test"}],
+    [{"run": "docker build . && npm ci"}],
+    [{"run": "docker run image true; node x.js"}],
     [{"run": "node scripts/x.js"}, {"uses": "actions/setup-node@v4", "with": {"node-version-file": ".node-version"}}],
     [{"uses": "actions/setup-node@v4"}],
     [{"uses": "actions/setup-node@v4", "with": {"node-version": "20"}}],
     [{"uses": "actions/setup-node@v4", "with": {"node-version-file": ".node-version", "node-version": "20"}}],
-], ids=["npm", "npx", "env", "too-late", "no-options", "inline", "both"])
+], ids=["npm", "npx", "assignment", "condition", "loop", "wrapper", "after-build", "after-run", "too-late", "no-options", "inline", "both"])
 def test_a_job_that_escapes_the_version_file_is_rejected(steps: list[dict]) -> None:
     assert _node_setup_problems({"new-job": {"steps": steps}}) != []
 
