@@ -1,17 +1,17 @@
 """Fail-closed redaction at the SDK's log processing and span export boundaries."""
 
+import logging
 from collections.abc import Mapping, Sequence
 from itertools import islice
 from typing import Final
 
-from opentelemetry.sdk._logs import LogRecordProcessor, ReadWriteLogRecord
+from opentelemetry.sdk._logs import LoggingHandler, LogRecordProcessor, ReadWriteLogRecord
 from opentelemetry.sdk.trace import Event, ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.trace import Status
 from opentelemetry.util.types import AnyValue, AttributeValue
 
 from creator_service import error_redaction
-from creator_service.telemetry import CORRELATION_ATTRIBUTE
 
 _REDACTED: Final = "<redacted>"
 _MAX_ITEMS: Final = 50
@@ -65,6 +65,28 @@ class _LogValues:
                 return tuple(self.visit(item, depth + 1) for item in islice(value, _MAX_ITEMS))
 
 
+class NonRaisingLoggingHandler(LoggingHandler):
+    """The SDK handler formats a record outside `Handler.handleError`, so a mismatched argument
+    would raise into the application. logging's own fallback prints the raw arguments instead, so
+    the event is exported with a placeholder body, as the JSON stream formatter does.
+    """
+
+    exports_telemetry = True  # setup_json_logging keeps a handler that says so.
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            super().emit(record)
+            return
+        except Exception:
+            placeholder = logging.LogRecord(
+                record.name, record.levelno, record.pathname, record.lineno, "<unrepresentable>", None, None,
+            )
+        try:
+            super().emit(placeholder)
+        except Exception:
+            return  # Exporting is best effort; the stream handler still reports the event.
+
+
 class RedactingLogRecordProcessor(LogRecordProcessor):
     """Run before every exporting processor, after SDK exception/body translation.
 
@@ -77,9 +99,7 @@ class RedactingLogRecordProcessor(LogRecordProcessor):
         try:
             sanitizer = _LogValues()
             body = sanitizer.visit(record.body)
-            attributes = sanitizer.attributes(
-                {key: value for key, value in (record.attributes or {}).items() if key != CORRELATION_ATTRIBUTE}
-            )
+            attributes = sanitizer.attributes(record.attributes or {})
             record.body = body
             record.attributes = attributes
             if record.event_name:

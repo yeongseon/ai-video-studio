@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from starlette.requests import Request
@@ -178,3 +179,45 @@ async def test_http_route_normalizes_numeric_ids(monkeypatch) -> None:
 
     assert captured_attrs["http.route"] == "/api/creator/runs/{id}/artifacts/{id}/download"
     assert captured_attrs["http.target"] == "/api/creator/runs/123/artifacts/456/download"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "route", "target"), [
+    ("/x/sk-SYNTHETIC1234567890", "<redacted>", "<redacted>"),
+    ("/sk-SYNTHETIC1234567890", "/<redacted>", "/<redacted>"),
+    ("/api/creator/runs/7/sk-SYNTHETIC1234567890/x",
+     "/api/creator/runs/{id}/<redacted>", "/api/creator/runs/7/<redacted>"),
+    ("/api/creator/projects\nsk-SYNTHETIC1234567890", "/api/creator/<redacted>", "/api/creator/<redacted>"),
+    ("//SYNTHETICopaque", "<redacted>", "<redacted>"),
+    ("/SYNTHETIC opaque/y", "<redacted>", "<redacted>"),
+    ("/x/y\u2028/SYNTHETICopaque", "<redacted>", "<redacted>"),
+    ("/api/creator/runs/7/x y/SYNTHETIC", "/api/creator/runs/{id}/<redacted>", "/api/creator/runs/7/<redacted>"),
+    ("/api/creator/runs/7/", "/api/creator/runs/{id}/", "/api/creator/runs/7/"),
+    ("/", "/", "/"),
+    ("/healthz", "/healthz", "/healthz"),
+])
+async def test_no_raw_path_segment_reaches_a_span_or_a_metric(monkeypatch, path, route, target) -> None:
+    middleware_telemetry.TelemetryMiddleware._initialized = False
+    captured: dict[str, str] = {}
+    exported: list[str] = []
+    fake = _FakeTelemetry(captured)
+    start = fake.tracer.start_as_current_span
+    fake.tracer.start_as_current_span = lambda name, **options: exported.append(name) or start(name, **options)
+    instrument = SimpleNamespace(
+        add=lambda _value, attributes: exported.extend(attributes.values()),
+        record=lambda _value, attributes: exported.extend(attributes.values()),
+    )
+    fake.meter.create_counter = fake.meter.create_histogram = lambda *_args, **_options: instrument
+    monkeypatch.setattr(middleware_telemetry, "import_module", lambda _name: fake)
+    middleware = middleware_telemetry.TelemetryMiddleware(app=lambda *_args, **_kwargs: None)
+    request = Request({**_request().scope, "path": path})
+
+    async def _call_next(_request: Request) -> Response:
+        return Response(status_code=404)
+
+    # When a request names a credential in its path.
+    await middleware.dispatch(request, _call_next)
+    # Then neither the span name, its attributes nor the metric labels carry it.
+    assert "SYNTHETIC" not in " ".join([*exported, *map(str, captured.values())])
+    assert (captured["http.route"], captured["http.target"]) == (route, target)
+    assert exported[0] == f"GET {route}"

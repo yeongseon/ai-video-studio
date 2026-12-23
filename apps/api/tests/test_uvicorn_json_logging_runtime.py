@@ -83,11 +83,19 @@ def run_server(
                             Event().wait(0.02)
                     # When a real HTTP exception is re-raised to Uvicorn, then another
                     # request supplies both credential-shaped and ordinary query data.
-                    assert client.get("/logging-probe", timeout=2).status_code == 500
+                    # Uvicorn closes the connection after a failed application call, so it must
+                    # not be reused: the close can race with the next request.
+                    assert client.get(
+                        "/logging-probe", timeout=2, headers={"Connection": "close"},
+                    ).status_code == 500
                     assert client.get(
                         "/healthz?token=sk-EXAMPLEQUERY1234567890abcd&api_key=sk-EXAMPLEQ2"
                         "&ordinary=private-query-value", timeout=2,
                     ).status_code == 200
+                    # And a credential typed into the path, percent-encoded or not.
+                    for path in ("/x/sk-EXAMPLEPATH1234567890ab", "/x%2Fsk-EXAMPLEPATH1234567890ab",
+                                 "/sk-EXAMPLEPATH1234567890ab", "/api/creator/runs/sk-EXAMPLEPATH1234567890ab"):
+                        assert client.get(path, timeout=2).status_code in (401, 404)
             finally:
                 process.terminate()
                 try:
@@ -161,6 +169,9 @@ def test_otel_exporters_redact_when_real_server_handles_chained_exception(
     assert any("Unhandled exception" in record["body"] for record in logs)
     assert any("Exception in ASGI application" in record["body"] for record in logs)
     assert "sk-EXAMPLE" not in output
+    names = {record["name"] for record in records if "attributes" in record and "name" in record}
+    assert {"GET /healthz", "GET <redacted>", "GET /api/creator/runs/<redacted>"} <= names
+    assert "?token=" not in output and "private-query-value" not in output
     assert "user:pass@" not in output
     assert "RuntimeError" in output and "ValueError" in output and "<redacted>" in output
     stream = [record for record in records if "logger" in record]

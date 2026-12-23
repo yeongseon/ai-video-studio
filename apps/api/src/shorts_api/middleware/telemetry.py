@@ -4,6 +4,7 @@ import time
 from importlib import import_module
 from threading import Lock
 
+from creator_service.error_redaction import redact_request_path
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -74,14 +75,15 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         status_code = 500
         # Normalize IDs to prevent high-cardinality metrics
         # e.g. /api/creator/runs/123/artifacts/456 -> /api/creator/runs/{id}/artifacts/{id}
-        route_path = _normalize_path(request.url.path)
+        target = redact_request_path(request.url.path)
+        route_path = _normalize_path(target)
 
         with tracer.start_as_current_span(
             f"{request.method} {route_path}",
             attributes={
                 "http.method": request.method,
                 "http.route": route_path,
-                "http.target": request.url.path,
+                "http.target": target,
             },
         ) as span:
             response = await call_next(request)
