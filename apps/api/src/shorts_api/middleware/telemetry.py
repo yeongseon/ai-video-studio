@@ -4,6 +4,7 @@ import time
 from importlib import import_module
 from threading import Lock
 
+from creator_service.error_redaction import is_safe_log_route_segment, redact_log_text
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -32,6 +33,14 @@ def _normalize_path(path: str) -> str:
 
     normalized_path = "/".join(normalized_parts)
     return normalized_path if normalized_path else "/"
+
+
+def _redact_path(path: str) -> str:
+    """The path as the access log shows it; the client chose it, so it may hold a credential."""
+    head, separator, segment = path.rpartition("/")
+    if not head and separator and segment and not is_safe_log_route_segment(segment):
+        return "/<redacted>"  # The log redactor does not classify a path of a single segment.
+    return redact_log_text(path)
 
 
 class TelemetryMiddleware(BaseHTTPMiddleware):
@@ -74,14 +83,15 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         status_code = 500
         # Normalize IDs to prevent high-cardinality metrics
         # e.g. /api/creator/runs/123/artifacts/456 -> /api/creator/runs/{id}/artifacts/{id}
-        route_path = _normalize_path(request.url.path)
+        target = _redact_path(request.url.path)
+        route_path = _normalize_path(target)
 
         with tracer.start_as_current_span(
             f"{request.method} {route_path}",
             attributes={
                 "http.method": request.method,
                 "http.route": route_path,
-                "http.target": request.url.path,
+                "http.target": target,
             },
         ) as span:
             response = await call_next(request)

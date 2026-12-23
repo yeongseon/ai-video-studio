@@ -14,7 +14,7 @@ from creator_service.error_redaction import (
     is_sensitive_log_key,
     redact_log_text,
 )
-from creator_service.telemetry import CORRELATION_ATTRIBUTE, attach_trace_context_filter
+from creator_service.telemetry import attach_trace_context_filter, correlation_of
 from creator_service.uvicorn_logging import UvicornAccessFilter
 
 _REDACTED = "<redacted>"
@@ -31,7 +31,6 @@ _STANDARD_ATTRIBUTES = frozenset({
     "name", "msg", "args", "created", "filename", "funcName", "levelname", "levelno",
     "lineno", "module", "msecs", "message", "pathname", "process", "processName",
     "relativeCreated", "thread", "threadName", "exc_info", "exc_text", "stack_info",
-    CORRELATION_ATTRIBUTE,
 })
 
 
@@ -203,14 +202,12 @@ def _correlation_fields(record: logging.LogRecord) -> dict[str, str]:
     These random identifiers enable trace joins; shape alone cannot prove provenance.
     Both nonzero lowercase hex ids must match the filter's pair before either is exempt.
     """
-    provenance = record.__dict__.get(CORRELATION_ATTRIBUTE)
+    provenance = correlation_of(record)
     trace_id = record.__dict__.get("trace_id")
     span_id = record.__dict__.get("span_id")
-    if type(provenance) is not tuple or len(provenance) != 2:
+    if provenance is None:
         return {}
     if type(trace_id) is not str or type(span_id) is not str:
-        return {}
-    if not all(type(value) is str for value in provenance):
         return {}
     if (trace_id, span_id) != provenance:
         return {}
@@ -305,7 +302,10 @@ def setup_json_logging(service_name: str, level: str = "INFO") -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter(service_name=service_name))
     attach_trace_context_filter(handler)
-    root_logger.handlers = [handler]
+    # Telemetry may have been initialised first (Celery's after_setup_logger can follow
+    # worker_process_init); replacing its handler would silently end the log export.
+    exporting = [item for item in root_logger.handlers if getattr(item, "exports_telemetry", False)]
+    root_logger.handlers = [handler, *exporting]
     root_logger.setLevel(getattr(logging, level))
 
     # Requires app import AFTER Uvicorn Config.__init__ (import-string CLI startup).

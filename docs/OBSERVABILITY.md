@@ -200,8 +200,7 @@ Structured logging is configured in `creator_service/logging_config.py`:
 - With `OTEL_ENABLED=true`, the application-configured LoggerProvider redacts SDK
   records before either the Console or OTLP exporting processor receives them.
   This covers the formatted body (`msg`/`args`), derived exception message and
-  complete chained stacktrace, cached exception text when exported as an attribute,
-  and string extras (including credential-labelled keys). Nested log values share
+  complete chained stacktrace, and string extras (including credential-labelled keys). Nested log values share
   a bounded traversal budget; credential detection reuses `error_redaction.py`.
   The original Python LogRecord and JSON stream formatter are unchanged, regardless
   of root handler order (normally the stream handler precedes the OTel handler).
@@ -210,7 +209,16 @@ Structured logging is configured in `creator_service/logging_config.py`:
   plus span status descriptions, for both Console and OTLP. This also covers worker
   `trace_task` spans. Redaction failures produce a fixed `<redacted>` placeholder
   rather than raw text and do not fail a logging call or request.
-- This is not a general telemetry data-loss-prevention guarantee. Ordinary span
+- The API request span redacts the client-chosen path before it becomes a span name,
+  `http.route`, `http.target` or a metric label: known routes stay readable, an opaque
+  segment hides itself and the rest of the path, and any other path is hidden whole.
+- A logging call whose arguments do not match its format never raises into the caller
+  with telemetry on; the record is exported with the body `<unrepresentable>`.
+- `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` and `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` make
+  the SDK cut values **before** the redactor sees them, so a token cut to fewer than six
+  characters after its prefix is no longer recognised. Leave them unset, or set them
+  far above the length of a credential.
+- This is not a general telemetry data-loss-prevention guarantee. Other span
   attributes/names, resource and instrumentation metadata, links and non-exception
   events are outside this boundary; never put secrets there. Third-party
   instrumentation using these providers receives the same boundary, but separately
@@ -222,15 +230,17 @@ Structured logging is configured in `creator_service/logging_config.py`:
   installed handler; telemetry setup also filters existing root handlers and the SDK
   log handler, idempotently. A handler added to the root logger later by other code
   gets no filter of its own and sees the fields only when a filtered handler handled
-  the same record first.
+  the same record first. Repeating the logging setup after telemetry started keeps the
+  SDK log handler.
 - JSON exempts only top-level `trace_id` and `span_id` from hex redaction when
-  both match the filter's private provenance pair and are nonzero lowercase hex
+  both match the pair the filter recorded for that very record and are nonzero lowercase hex
   strings of exactly 32 and 16 characters, respectively. These SDK correlation
-  identifiers enable trace joins; the private provenance is never emitted, in
-  JSON or as an exported OTLP log attribute (the redacting log processor drops it).
-  Active-span values override user-supplied correlation fields. Without valid
-  provenance, user fields follow ordinary redaction; the provenance is an
-  in-process convention that only code controlling record attributes can forge.
+  identifiers enable trace joins; the provenance is kept outside the record, so no
+  logging argument can claim it and no sink emits it. Active-span values override
+  user-supplied correlation fields. Without provenance (also for a record copied by a
+  queue or another process), user fields follow ordinary redaction.
+  Hex detection is ASCII only: digits written with Unicode lookalikes are deliberate
+  obfuscation, not a credential a library would log, and are printed as they are.
   The filter never raises into the logging call site. Messages, exception text,
   nested extras and every other field retain the existing redaction rules.
 

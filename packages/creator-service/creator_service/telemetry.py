@@ -6,7 +6,8 @@ import os
 from contextlib import nullcontext
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, Final
+from typing import Any
+from weakref import WeakKeyDictionary
 
 from opentelemetry import context as otel_context
 from opentelemetry.context import get_current
@@ -43,7 +44,15 @@ class _TelemetryState:
 _STATE = _TelemetryState()
 
 
-CORRELATION_ATTRIBUTE: Final = "_otel_correlation"
+# The records whose correlation ids the filter below wrote. Kept beside the records instead of on
+# them, so that neither `extra=` nor any other logging argument can claim it, and no sink exports
+# it. A copied or unpickled record is a different object and loses the exemption (fail-safe).
+_CORRELATIONS: WeakKeyDictionary[logging.LogRecord, tuple[str, str]] = WeakKeyDictionary()
+
+
+def correlation_of(record: logging.LogRecord) -> tuple[str, str] | None:
+    """The (trace_id, span_id) pair that TraceContextFilter wrote on this very record, if any."""
+    return _CORRELATIONS.get(record)
 
 
 class TraceContextFilter(logging.Filter):
@@ -56,7 +65,7 @@ class TraceContextFilter(logging.Filter):
         for key, value in enriched.items():
             setattr(record, key, value)
         if enriched:
-            setattr(record, CORRELATION_ATTRIBUTE, (enriched["trace_id"], enriched["span_id"]))
+            _CORRELATIONS[record] = (enriched["trace_id"], enriched["span_id"])
         return True
 
 
@@ -72,70 +81,77 @@ def _is_enabled() -> bool:
 
 
 def _load_otel() -> dict[str, Any] | None:
+    """The SDK pieces, or None without the SDK. Looked up once: this runs for every log record."""
     try:
-        from opentelemetry import metrics, trace
-        from opentelemetry._logs import set_logger_provider
-        from opentelemetry.sdk._logs import LoggerProvider
-        from opentelemetry.sdk._logs import LoggingHandler
-        from opentelemetry.sdk._logs.export import (
-            BatchLogRecordProcessor,
-            ConsoleLogExporter,
-            SimpleLogRecordProcessor,
-        )
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.sdk.metrics.export import (
-            ConsoleMetricExporter,
-            PeriodicExportingMetricReader,
-        )
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import (
-            BatchSpanProcessor,
-            ConsoleSpanExporter,
-            SimpleSpanProcessor,
-        )
-        from opentelemetry.trace.span import INVALID_SPAN_CONTEXT
-
-        otlp_log_exporter = None
-        otlp_metric_exporter = None
-        otlp_span_exporter = None
-        try:
-            otlp_log_exporter = import_module(
-                "opentelemetry.exporter.otlp.proto.grpc._log_exporter"
-            ).OTLPLogExporter
-            otlp_metric_exporter = import_module(
-                "opentelemetry.exporter.otlp.proto.grpc.metric_exporter"
-            ).OTLPMetricExporter
-            otlp_span_exporter = import_module(
-                "opentelemetry.exporter.otlp.proto.grpc.trace_exporter"
-            ).OTLPSpanExporter
-        except ImportError:
-            pass
-
-        return {
-            "metrics": metrics,
-            "trace": trace,
-            "LoggerProvider": LoggerProvider,
-            "BatchLogRecordProcessor": BatchLogRecordProcessor,
-            "ConsoleLogExporter": ConsoleLogExporter,
-            "SimpleLogRecordProcessor": SimpleLogRecordProcessor,
-            "MeterProvider": MeterProvider,
-            "ConsoleMetricExporter": ConsoleMetricExporter,
-            "PeriodicExportingMetricReader": PeriodicExportingMetricReader,
-            "Resource": Resource,
-            "TracerProvider": TracerProvider,
-            "BatchSpanProcessor": BatchSpanProcessor,
-            "ConsoleSpanExporter": ConsoleSpanExporter,
-            "SimpleSpanProcessor": SimpleSpanProcessor,
-            "INVALID_SPAN_CONTEXT": INVALID_SPAN_CONTEXT,
-            "OTLPLogExporter": otlp_log_exporter,
-            "OTLPMetricExporter": otlp_metric_exporter,
-            "OTLPSpanExporter": otlp_span_exporter,
-            "set_logger_provider": set_logger_provider,
-            "LoggingHandler": LoggingHandler,
-        }
+        return dict(_import_otel())
     except ImportError:
         return None
+
+
+@functools.cache
+def _import_otel() -> dict[str, Any]:
+    from opentelemetry import metrics, trace
+    from opentelemetry._logs import set_logger_provider
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import (
+        BatchLogRecordProcessor,
+        ConsoleLogExporter,
+        SimpleLogRecordProcessor,
+    )
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import (
+        ConsoleMetricExporter,
+        PeriodicExportingMetricReader,
+    )
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import (
+        BatchSpanProcessor,
+        ConsoleSpanExporter,
+        SimpleSpanProcessor,
+    )
+    from opentelemetry.trace.span import INVALID_SPAN_CONTEXT
+
+    from creator_service.telemetry_redaction import NonRaisingLoggingHandler
+
+    otlp_log_exporter = None
+    otlp_metric_exporter = None
+    otlp_span_exporter = None
+    try:
+        otlp_log_exporter = import_module(
+            "opentelemetry.exporter.otlp.proto.grpc._log_exporter"
+        ).OTLPLogExporter
+        otlp_metric_exporter = import_module(
+            "opentelemetry.exporter.otlp.proto.grpc.metric_exporter"
+        ).OTLPMetricExporter
+        otlp_span_exporter = import_module(
+            "opentelemetry.exporter.otlp.proto.grpc.trace_exporter"
+        ).OTLPSpanExporter
+    except ImportError:
+        pass
+
+    return {
+        "metrics": metrics,
+        "trace": trace,
+        "LoggerProvider": LoggerProvider,
+        "BatchLogRecordProcessor": BatchLogRecordProcessor,
+        "ConsoleLogExporter": ConsoleLogExporter,
+        "SimpleLogRecordProcessor": SimpleLogRecordProcessor,
+        "MeterProvider": MeterProvider,
+        "ConsoleMetricExporter": ConsoleMetricExporter,
+        "PeriodicExportingMetricReader": PeriodicExportingMetricReader,
+        "Resource": Resource,
+        "TracerProvider": TracerProvider,
+        "BatchSpanProcessor": BatchSpanProcessor,
+        "ConsoleSpanExporter": ConsoleSpanExporter,
+        "SimpleSpanProcessor": SimpleSpanProcessor,
+        "INVALID_SPAN_CONTEXT": INVALID_SPAN_CONTEXT,
+        "OTLPLogExporter": otlp_log_exporter,
+        "OTLPMetricExporter": otlp_metric_exporter,
+        "OTLPSpanExporter": otlp_span_exporter,
+        "set_logger_provider": set_logger_provider,
+        "LoggingHandler": NonRaisingLoggingHandler,
+    }
 
 
 def init_telemetry(service_name: str) -> None:

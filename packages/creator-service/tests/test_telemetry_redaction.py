@@ -11,7 +11,7 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from creator_service import error_redaction, telemetry
-from creator_service.logging_config import JsonFormatter
+from creator_service.logging_config import JsonFormatter, setup_json_logging
 
 SECRET = "sk-EXAMPLE1234567890abcdef"
 DIAGNOSTIC = f"token={SECRET} https://user:pass@example.invalid/x"
@@ -197,3 +197,28 @@ def test_exported_log_attributes_never_carry_the_private_correlation_pair(pipeli
     emitted = json.loads(pipeline.stream.getvalue())
     assert emitted["trace_id"] != "<redacted>"
     assert len(emitted["trace_id"]) == 32
+
+
+@pytest.mark.parametrize("message,args", [("count %d", (SECRET,)), ("%s %s", (SECRET,)), ("plain", (SECRET,))])
+def test_a_record_that_cannot_be_formatted_never_raises_into_the_caller(pipeline, monkeypatch, capsys, message, args):
+    # Given a root logger with the production handlers only (pytest's capture handler re-raises
+    # formatting errors) and a call whose arguments do not match.
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [
+        handler for handler in root.handlers if not type(handler).__module__.startswith("_pytest")
+    ])
+    assert len(root.handlers) == 2
+    # When the application logs it.
+    logging.getLogger("creator.named").warning(message, *args)
+    pipeline.providers.logs.force_flush()
+    # Then the caller goes on, the export still counts the event, and no sink shows the argument.
+    exported, = pipeline.logs.get_finished_logs()
+    assert exported.log_record.body == "<unrepresentable>"
+    assert exported.log_record.severity_text == "WARN"
+    captured = capsys.readouterr()
+    assert SECRET not in exported.to_json() + pipeline.stream.getvalue() + captured.err + captured.out
+
+
+def test_the_installed_handler_survives_a_later_logging_setup(pipeline):
+    setup_json_logging("probe")
+    assert pipeline.handler in logging.getLogger().handlers

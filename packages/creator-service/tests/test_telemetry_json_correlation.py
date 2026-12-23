@@ -1,5 +1,6 @@
 """Real SDK spans crossing the shared JSON correlation and redaction boundary."""
 
+import gc
 import io
 import json
 import logging
@@ -191,14 +192,85 @@ def test_formatter_rejects_exemption_when_ids_are_invalid_or_changed(pipeline, f
 ])
 def test_formatter_requires_valid_pair_even_when_provenance_matches(trace_id: str, span_id: str) -> None:
     # Given malformed ids with matching but invalid provenance at the formatter boundary.
-    record = logging.makeLogRecord({"msg": "probe", "trace_id": trace_id, "span_id": span_id,
-                                    "_otel_correlation": (trace_id, span_id)})
+    record = logging.makeLogRecord({"msg": "probe", "trace_id": trace_id, "span_id": span_id})
+    telemetry._CORRELATIONS[record] = (trace_id, span_id)
     # When the formatter serializes the record.
     output = json.loads(JsonFormatter("probe").format(record))
     # Then neither field bypasses ordinary redaction and provenance is never exported.
     assert output["trace_id"] == redact_log_text(trace_id)
     assert output["span_id"] == redact_log_text(span_id)
     assert "_otel_correlation" not in output
+
+
+@pytest.mark.parametrize("name", ["_otel_correlation", "_CORRELATIONS", "correlation_ids"])
+def test_no_logging_argument_can_grant_the_exemption(pipeline, name: str) -> None:
+    # Given a caller that passes the shape of the provenance pair through `extra`.
+    _, stream = pipeline
+    # When it logs a hex secret as a trace id without an active span.
+    logging.getLogger("creator.test.named").warning(
+        "probe", extra={"trace_id": TRACE, "span_id": SPAN, name: (TRACE, SPAN)},
+    )
+    # Then the value is redacted everywhere: only the filter can vouch for a record.
+    assert TRACE not in stream.getvalue()
+
+
+def test_a_copied_record_loses_the_exemption(pipeline) -> None:
+    # Given a record the filter stamped, copied the way a queue or a process boundary does.
+    tracer, _ = pipeline
+    record = logging.makeLogRecord({"msg": "probe"})
+    with tracer.start_as_current_span("operation"):
+        telemetry.TraceContextFilter().filter(record)
+    # When the copy is formatted, then it fails safe.
+    output = json.loads(JsonFormatter("probe").format(logging.makeLogRecord(record.__dict__)))
+    assert output["trace_id"] == "<redacted>"
+
+
+def test_provenance_does_not_keep_records_alive(pipeline) -> None:
+    tracer, _ = pipeline
+    record = logging.makeLogRecord({"msg": "probe"})
+    with tracer.start_as_current_span("operation"):
+        telemetry.TraceContextFilter().filter(record)
+    assert telemetry.correlation_of(record) is not None
+    before = len(telemetry._CORRELATIONS)
+    del record
+    gc.collect()
+    assert len(telemetry._CORRELATIONS) == before - 1
+
+
+def test_enrichment_imports_the_sdk_once(pipeline, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given a deployment without the OTLP exporter, whose failed import Python does not cache.
+    tracer, _ = pipeline
+    attempts: list[str] = []
+
+    def missing(name: str) -> object:
+        attempts.append(name)
+        raise ImportError(name)
+
+    monkeypatch.setattr(telemetry, "import_module", missing)
+    telemetry._import_otel.cache_clear()
+    try:
+        # When many records are logged inside a span.
+        with tracer.start_as_current_span("operation"):
+            for _ in range(20):
+                logging.getLogger("creator.test.named").warning("probe")
+        # Then the lookup ran once.
+        assert len(attempts) == 1
+    finally:
+        telemetry._import_otel.cache_clear()
+
+
+def test_a_later_logging_setup_keeps_the_telemetry_handler(pipeline) -> None:
+    # Given the SDK handler that telemetry installed next to an unrelated one.
+    exporting, unrelated = logging.NullHandler(), logging.NullHandler()
+    exporting.exports_telemetry = True
+    logging.getLogger().handlers = [unrelated, exporting]
+    # When logging is configured again, as Celery's after_setup_logger may do after worker init.
+    setup_json_logging("probe")
+    # Then the stream handler replaces the others and the export survives.
+    handlers = logging.getLogger().handlers
+    assert len(handlers) == 2
+    assert isinstance(handlers[0].formatter, JsonFormatter)
+    assert handlers[1] is exporting
 
 
 def test_trace_context_filter_never_raises_into_the_log_call_site(monkeypatch: pytest.MonkeyPatch) -> None:
