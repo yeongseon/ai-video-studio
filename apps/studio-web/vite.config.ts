@@ -1,7 +1,32 @@
 import { resolve } from "node:path";
 
 import { defineConfig, loadEnv } from "vite";
-import type { ProxyOptions } from "vite";
+import type { Connect, Plugin, ProxyOptions } from "vite";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// The proxy attaches VITE_API_KEY to whatever reaches it, so a page of another site must not be
+// able to send a write through it. Same rule as the $csrf_check guards in nginx.conf.template.
+const rejectForeignWrites: Connect.NextHandleFunction = (request, response, next) => {
+  const ownOrigin = `http://${request.headers.host ?? ""}`;
+  if (SAFE_METHODS.has(request.method ?? "") || request.headers.origin === ownOrigin) {
+    next();
+    return;
+  }
+  response.statusCode = 403;
+  response.end("Cross-origin write rejected");
+};
+
+const sameOriginWrites: Plugin = {
+  name: "same-origin-writes",
+  // Hooks that return nothing run before Vite's own middlewares, the proxy included.
+  configureServer(server) {
+    server.middlewares.use(rejectForeignWrites);
+  },
+  configurePreviewServer(server) {
+    server.middlewares.use(rejectForeignWrites);
+  },
+};
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
@@ -19,6 +44,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
+    plugins: [sameOriginWrites],
     build: env.STUDIO_BROWSER_TEST === "true"
       ? {
           rollupOptions: {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { once } from "node:events";
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -104,5 +104,52 @@ describe.each(["", "synthetic-server-creator-key"])(
         }
       },
     );
+
+    // `fetch` cannot choose its Origin, so writes are sent with the plain HTTP client.
+    const send = (method, path, headers) =>
+      new Promise((resolve, reject) => {
+        const request = httpRequest(`${origin}${path}`, { method, headers }, (response) => {
+          response.resume();
+          response.on("end", () => resolve(response.statusCode));
+        });
+        request.on("error", reject);
+        request.end();
+      });
+
+    it.each(["POST", "PUT", "PATCH", "DELETE"])(
+      "forwards a %s only from its own origin",
+      async (method) => {
+        const { host, port } = new URL(origin);
+        const foreign = {
+          missing: {},
+          "another site": { Origin: "https://attacker.example" },
+          "opaque origin": { Origin: "null" },
+          "another port": { Origin: `http://127.0.0.1:${Number(port) + 1}` },
+          "another scheme": { Origin: `https://${host}` },
+          "own origin as a prefix": { Origin: `${origin}.attacker.example` },
+          "forwarded scheme": { Origin: `https://${host}`, "X-Forwarded-Proto": "https" },
+        };
+        for (const prefix of prefixes) {
+          for (const [name, headers] of Object.entries(foreign)) {
+            received.clear();
+            // When a write arrives without this server's own Origin.
+            const status = await send(method, prefix, headers);
+            // Then it is refused before the proxy attaches the API key.
+            expect(status, `${prefix}: ${name}`).toBe(403);
+            expect(received.size, `${prefix}: ${name}`).toBe(0);
+          }
+          // And a same-origin write still reaches the API.
+          expect(await send(method, prefix, { Origin: origin }), prefix).toBe(200);
+          expect(received.has(prefix), prefix).toBe(true);
+        }
+      },
+    );
+
+    it.each(["GET", "HEAD", "OPTIONS"])("does not require an Origin for a %s", async (method) => {
+      // Vite answers OPTIONS itself, as a CORS preflight.
+      for (const prefix of prefixes) {
+        expect(await send(method, prefix, {}), prefix).toBe(method === "OPTIONS" ? 204 : 200);
+      }
+    });
   },
 );
