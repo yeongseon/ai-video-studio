@@ -125,7 +125,7 @@ def redact_request_path(path: str) -> str:
         return path
     segments = path.removeprefix("/").removesuffix("/").split("/")
     if not path.startswith("/") or (len(segments) > 1 and not re.match(LOG_ROUTE_PREFIX, path)):
-        return path if path == "/docs/oauth2-redirect" else _REDACTED
+        return path if _LOG_ROUTE.fullmatch(path) else _REDACTED
     for index, segment in enumerate(segments):
         if not is_safe_log_route_segment(segment):
             return "/" + "/".join([*segments[:index], _REDACTED])
