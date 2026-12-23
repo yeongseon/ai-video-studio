@@ -114,6 +114,24 @@ def _redact_log_path(match: re.Match[str]) -> str:
     return path
 
 
+def redact_request_path(path: str) -> str:
+    """A client-chosen request path as telemetry may export it.
+
+    `redact_log_text` finds paths inside free text and leaves what does not look like one alone.
+    Here the whole string is known to be a path, so it is classified as a whole: only the safe
+    leading segments of a known route, or one safe segment, stay readable.
+    """
+    if path in ("", "/"):
+        return path
+    segments = path.removeprefix("/").removesuffix("/").split("/")
+    if not path.startswith("/") or (len(segments) > 1 and not re.match(LOG_ROUTE_PREFIX, path)):
+        return path if path == "/docs/oauth2-redirect" else _REDACTED
+    for index, segment in enumerate(segments):
+        if not is_safe_log_route_segment(segment):
+            return "/" + "/".join([*segments[:index], _REDACTED])
+    return path
+
+
 def redact_error_message(text: str) -> str:
     # Reject oversized text before regex processing; truncating first can split a secret.
     if len(text) > _MAX_INPUT:

@@ -187,7 +187,14 @@ async def test_http_route_normalizes_numeric_ids(monkeypatch) -> None:
     ("/sk-SYNTHETIC1234567890", "/<redacted>", "/<redacted>"),
     ("/api/creator/runs/7/sk-SYNTHETIC1234567890/x",
      "/api/creator/runs/{id}/<redacted>", "/api/creator/runs/7/<redacted>"),
-    ("/api/creator/projects\nsk-SYNTHETIC1234567890", None, None),
+    ("/api/creator/projects\nsk-SYNTHETIC1234567890", "/api/creator/<redacted>", "/api/creator/<redacted>"),
+    ("//SYNTHETICopaque", "<redacted>", "<redacted>"),
+    ("/SYNTHETIC opaque/y", "<redacted>", "<redacted>"),
+    ("/x/y\u2028/SYNTHETICopaque", "<redacted>", "<redacted>"),
+    ("/api/creator/runs/7/x y/SYNTHETIC", "/api/creator/runs/{id}/<redacted>", "/api/creator/runs/7/<redacted>"),
+    ("/api/creator/runs/7/", "/api/creator/runs/{id}/", "/api/creator/runs/7/"),
+    ("/docs/oauth2-redirect", "/docs/oauth2-redirect", "/docs/oauth2-redirect"),
+    ("/", "/", "/"),
     ("/healthz", "/healthz", "/healthz"),
 ])
 async def test_no_raw_path_segment_reaches_a_span_or_a_metric(monkeypatch, path, route, target) -> None:
@@ -213,6 +220,5 @@ async def test_no_raw_path_segment_reaches_a_span_or_a_metric(monkeypatch, path,
     await middleware.dispatch(request, _call_next)
     # Then neither the span name, its attributes nor the metric labels carry it.
     assert "SYNTHETIC" not in " ".join([*exported, *map(str, captured.values())])
-    if route is not None:
-        assert (captured["http.route"], captured["http.target"]) == (route, target)
-        assert exported[0] == f"GET {route}"
+    assert (captured["http.route"], captured["http.target"]) == (route, target)
+    assert exported[0] == f"GET {route}"

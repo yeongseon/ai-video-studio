@@ -286,3 +286,17 @@ def test_trace_context_filter_never_raises_into_the_log_call_site(monkeypatch: p
     assert kept is True
     assert not hasattr(record, "trace_id")
     assert not hasattr(record, "_otel_correlation")
+
+
+def test_a_record_that_cannot_be_tracked_does_not_break_logging(pipeline) -> None:
+    # Given a record class that defines equality and therefore cannot be a mapping key.
+    class Comparable(logging.LogRecord):
+        def __eq__(self, other: object) -> bool:
+            return self is other
+
+    tracer, _ = pipeline
+    record = Comparable("creator.named", logging.INFO, __file__, 1, "message", (), None)
+    # When it is filtered inside a span, then logging goes on and the ids are simply not exempt.
+    with tracer.start_as_current_span("operation"):
+        assert telemetry.TraceContextFilter().filter(record) is True
+    assert json.loads(JsonFormatter("probe").format(record))["trace_id"] == "<redacted>"

@@ -52,20 +52,23 @@ _CORRELATIONS: WeakKeyDictionary[logging.LogRecord, tuple[str, str]] = WeakKeyDi
 
 def correlation_of(record: logging.LogRecord) -> tuple[str, str] | None:
     """The (trace_id, span_id) pair that TraceContextFilter wrote on this very record, if any."""
-    return _CORRELATIONS.get(record)
+    try:
+        return _CORRELATIONS.get(record)
+    except TypeError:
+        return None  # An unhashable record class was never stored either.
 
 
 class TraceContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             enriched = add_trace_context_to_log({})
+            for key, value in enriched.items():
+                setattr(record, key, value)
+            if enriched:
+                _CORRELATIONS[record] = (enriched["trace_id"], enriched["span_id"])
         except Exception:
             # A handler filter runs outside Handler.handleError: logging must never raise into callers.
             return True
-        for key, value in enriched.items():
-            setattr(record, key, value)
-        if enriched:
-            _CORRELATIONS[record] = (enriched["trace_id"], enriched["span_id"])
         return True
 
 
