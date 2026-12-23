@@ -5,19 +5,28 @@ and dev stages and every CI job must agree with it, so a drifted image or an inl
 a workflow step fails here instead of silently testing an unsupported runtime.
 """
 
+from copy import deepcopy
+from datetime import date
 from pathlib import Path
 import re
 from typing import Final
 
+import pytest
 import yaml
 
 ROOT: Final = Path(__file__).resolve().parents[3]
-# Even-numbered LTS lines still receiving security fixes (https://nodejs.org/en/about/previous-releases).
-# Node 20 is end of life, and odd-numbered lines never become LTS.
-SUPPORTED_MAJORS: Final = frozenset({22, 24, 26})
+# End of life of each LTS line (https://github.com/nodejs/release#release-schedule). Review the
+# table when moving REVIEWED forward; it is a date, not today, so CI never breaks without a change.
+REVIEWED: Final = date(2026, 12, 23)
+END_OF_LIFE: Final = {
+    20: date(2026, 4, 30), 22: date(2027, 4, 30), 24: date(2028, 4, 30), 26: date(2029, 4, 30),
+}
+SUPPORTED_MAJORS: Final = frozenset(major for major, end in END_OF_LIFE.items() if end > REVIEWED)
 EXACT_VERSION: Final = re.compile(r"(?P<major>\d+)\.\d+\.\d+")
 NODE_IMAGE: Final = re.compile(r"node:(?P<version>\d+\.\d+\.\d+)-bookworm-slim@sha256:(?P<digest>[0-9a-f]{64})")
-NODE_JOBS: Final = ("lint", "test", "first-short-runtime")
+# A command position: the start of a line, or after a separator, an assignment or `sudo`.
+NODE_COMMAND: Final = re.compile(r"(?m)(?:^|[;&|(]|\bsudo)\s*(?:\w+=\S*\s+)*(?:npm|npx|node|corepack)\s")
+RUNTIME_IMAGE: Final = re.compile(r"(?:docker\.io/)?nginxinc/nginx-unprivileged:\S+")
 
 
 def _pinned_version() -> str:
@@ -52,18 +61,75 @@ def test_dockerfile_build_and_dev_stages_use_one_pinned_digest_image() -> None:
     assert pinned, arguments[0]
     assert pinned["version"] == _pinned_version()
     assert node_stages == ["FROM ${NODE_IMAGE} AS build", "FROM ${NODE_IMAGE} AS dev"], node_stages
-    assert not [line for line in lines if re.match(r"FROM\s+node[:@]", line)], "floating Node tag"
+    assert _foreign_bases(lines) == []
 
 
-def test_every_setup_node_step_reads_the_version_file() -> None:
-    # Given the CI workflow.
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+def _foreign_bases(lines: list[str]) -> list[str]:
+    """Every FROM whose base is neither the pinned Node argument nor the nginx runtime image."""
+    foreign = []
+    for line in lines:
+        match = re.match(r"\s*from\s+(?:--platform=\S+\s+)?(?P<base>\S+)", line, re.IGNORECASE)
+        if match and match["base"] != "${NODE_IMAGE}" and not RUNTIME_IMAGE.fullmatch(match["base"]):
+            foreign.append(line)
+    return foreign
 
-    for name in NODE_JOBS:
-        # When locating the Node setup steps of each job that runs frontend tooling.
-        setups = [step for step in jobs[name]["steps"] if str(step.get("uses", "")).startswith("actions/setup-node@")]
 
-        # Then each reads the shared file, with no inline version that could drift.
-        assert setups, f"{name} must set up Node"
-        for step in setups:
-            assert step["with"] == {"node-version-file": ".node-version"}, (name, step)
+@pytest.mark.parametrize("line", [
+    "FROM node:20", "from node:20 AS dev", "FROM docker.io/library/node:20",
+    "FROM --platform=$BUILDPLATFORM node:20 AS build", "FROM node@sha256:0", "FROM alpine",
+])
+def test_any_other_base_image_is_rejected(line: str) -> None:
+    assert _foreign_bases(["FROM ${NODE_IMAGE} AS build", line]) == [line]
+
+
+def _node_setup_problems(jobs: dict[str, dict]) -> list[str]:
+    """Jobs that run Node tooling before a setup that reads the shared version file."""
+    problems = []
+    for name, job in jobs.items():
+        ready = False
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("actions/setup-node@"):
+                options = step.get("with") or {}
+                if options.get("node-version-file") != ".node-version" or "node-version" in options:
+                    problems.append(f"{name}: setup-node does not read .node-version")
+                ready = True
+            # `docker exec` and `docker run` use the image's own Node, which the Dockerfile pins.
+            script = "\n".join(line for line in str(step.get("run", "")).splitlines() if "docker " not in line)
+            if NODE_COMMAND.search(script) and not ready:
+                problems.append(f"{name}: Node tooling runs without setup-node")
+    return problems
+
+
+def _jobs(path: Path) -> dict[str, dict]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / ".github/workflows").glob("*.y*ml")), ids=lambda path: path.name)
+def test_every_job_that_runs_node_tooling_reads_the_version_file(path: Path) -> None:
+    assert _node_setup_problems(_jobs(path)) == []
+
+
+@pytest.mark.parametrize("steps", [
+    [{"run": "npm ci"}],
+    [{"run": "cd apps/studio-web && npx tsc"}],
+    [{"run": "CI=true npm test"}],
+    [{"run": "node scripts/x.js"}, {"uses": "actions/setup-node@v4", "with": {"node-version-file": ".node-version"}}],
+    [{"uses": "actions/setup-node@v4"}],
+    [{"uses": "actions/setup-node@v4", "with": {"node-version": "20"}}],
+    [{"uses": "actions/setup-node@v4", "with": {"node-version-file": ".node-version", "node-version": "20"}}],
+], ids=["npm", "npx", "env", "too-late", "no-options", "inline", "both"])
+def test_a_job_that_escapes_the_version_file_is_rejected(steps: list[dict]) -> None:
+    assert _node_setup_problems({"new-job": {"steps": steps}}) != []
+
+
+def test_a_package_cache_on_setup_node_is_allowed() -> None:
+    # Given the real workflow with the npm cache that #960 and #961 may add.
+    jobs = deepcopy(_jobs(ROOT / ".github/workflows/ci.yml"))
+    setups = [
+        step for job in jobs.values() for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/setup-node@")
+    ]
+    assert len(setups) >= 3
+    for step in setups:
+        step["with"]["cache"] = "npm"
+    assert _node_setup_problems(jobs) == []
