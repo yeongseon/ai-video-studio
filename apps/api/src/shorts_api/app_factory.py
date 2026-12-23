@@ -19,6 +19,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from shorts_api.auth import ApiKeyMiddleware, CurrentUser
 from shorts_api.task_dispatch_adapter import initialize_task_dispatch
 from shorts_api.health import register_health_routes
+from shorts_api.middleware.body_limit import BodyLimitMiddleware, general_limit_from_env
 from shorts_api.lifecycle import lifespan, shutdown_state
 from shorts_api.routes.admin import router as admin_router
 from shorts_api.routes.creator_artifact_download import router as artifact_download_router
@@ -130,8 +131,9 @@ def create_app() -> FastAPI:
 
     # add_middleware inserts at the front of the stack, so the LAST call is outermost.
     # Order (outermost → innermost at runtime):
-    #   request_logging → security_headers → CORS → [Telemetry] → ApiKey → shutdown_guard
+    #   request_logging → security_headers → CORS → [Telemetry] → ApiKey → shutdown_guard → body_limit
     # Wrap CORS preflight as well as auth/shutdown returns; CORS still wraps auth (#600).
+    app.add_middleware(BodyLimitMiddleware, general_limit=general_limit_from_env())
     app.add_middleware(BaseHTTPMiddleware, dispatch=shutdown_guard_middleware)
     app.add_middleware(ApiKeyMiddleware)
     if os.getenv("OTEL_ENABLED", "").lower() in ("true", "1", "yes", "on"):

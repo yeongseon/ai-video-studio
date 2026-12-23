@@ -180,6 +180,15 @@ with error code `STORAGE_BUDGET`. `MEDIA_TEMP_DISK_LOW_WATERMARK_BYTES` defaults
 to `0`; when positive it blocks new upload staging without blocking reads,
 downloads, or cleanup.
 
+The API itself refuses a request body that is too large with HTTP 413, before the
+framework spools a multipart file to temporary disk, so the limit also holds when
+the API is reached without the nginx proxy: 26 MiB for an image upload, 101 MiB for
+audio, 501 MiB for a video (the file caps plus 1 MiB of framing), and
+`API_MAX_BODY_BYTES` (default 8 MiB, `0` disables it) for every other route. A
+declared `Content-Length` over the limit is refused unread; a body without one is
+counted as it arrives. An upload within the limit still uses that much temporary
+disk while it is parsed, once per concurrent request.
+
 ### Job free-space admission
 
 Render, scene-image and audio jobs write media under `ARTIFACT_ROOT` and, while
