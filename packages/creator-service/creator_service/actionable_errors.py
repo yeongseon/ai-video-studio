@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+from typing import assert_never
 
 from .error_redaction import redact_error_message as redact_error_message
 
@@ -28,7 +29,7 @@ from creator_domain.exceptions import (
     ValidationError,
     VersionConflictError,
 )
-from .storage_policy import ARTIFACT_FILESYSTEM, FilesystemLowSpace, StorageBudgetExceeded
+from .storage_policy import FilesystemLowSpace, StorageBudgetExceeded
 from .render_scratch_monitor import RenderScratchLimitExceeded
 from creator_domain.provider_errors import (
     ProviderAuthError,
@@ -144,11 +145,13 @@ def _category_for(exc: ServiceError) -> ErrorCategory:
         return ErrorCategory.STORAGE_BUDGET
     # Before the generic ServiceUnavailableError branch: a refused job is a StorageLowWatermark.
     if isinstance(exc, FilesystemLowSpace):
-        return (
-            ErrorCategory.ARTIFACT_STORAGE_LOW
-            if exc.filesystem == ARTIFACT_FILESYSTEM
-            else ErrorCategory.SCRATCH_STORAGE_LOW
-        )
+        match exc.filesystem:
+            case "artifact":
+                return ErrorCategory.ARTIFACT_STORAGE_LOW
+            case "scratch":
+                return ErrorCategory.SCRATCH_STORAGE_LOW
+            case unreachable:
+                assert_never(unreachable)
     if isinstance(exc, NotFoundError):
         return ErrorCategory.NOT_FOUND
     if isinstance(exc, ProviderConfigError):

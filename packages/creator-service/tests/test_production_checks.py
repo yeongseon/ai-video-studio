@@ -156,3 +156,25 @@ class TestProductionMode:
         """Relative ARTIFACT_ROOT is a warning, not an error."""
         with patch.dict(os.environ, _prod_env(ARTIFACT_ROOT="./data/artifacts"), clear=True):
             validate_production_config()
+
+
+class TestWorkerJobFloors:
+    """A malformed free-space floor stops the Worker at boot, in every environment (#1043)."""
+
+    @pytest.mark.parametrize("environment", ["development", "staging", "production"])
+    @pytest.mark.parametrize("name", [
+        "MEDIA_ARTIFACT_DISK_LOW_WATERMARK_BYTES", "MEDIA_TEMP_DISK_LOW_WATERMARK_BYTES",
+    ])
+    def test_worker_refuses_to_start(self, environment: str, name: str) -> None:
+        env = _prod_env(ENVIRONMENT=environment, **{name: "2GiB"})
+        with patch.dict(os.environ, env, clear=True), pytest.raises(ProductionConfigError, match=name):
+            validate_production_config(service_kind="worker")
+
+    def test_valid_and_disabled_floors_start(self) -> None:
+        env = {"MEDIA_ARTIFACT_DISK_LOW_WATERMARK_BYTES": "2147483648", "MEDIA_TEMP_DISK_LOW_WATERMARK_BYTES": "-1"}
+        with patch.dict(os.environ, env, clear=True):
+            validate_production_config(service_kind="worker")
+
+    def test_api_does_not_depend_on_the_worker_floors(self) -> None:
+        with patch.dict(os.environ, {"MEDIA_ARTIFACT_DISK_LOW_WATERMARK_BYTES": "2GiB"}, clear=True):
+            validate_production_config(service_kind="api")

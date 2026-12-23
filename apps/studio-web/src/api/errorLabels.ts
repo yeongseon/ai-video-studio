@@ -16,8 +16,10 @@ export const ERROR_CATEGORY_LABELS: Record<string, string> = {
   UNAVAILABLE: "Temporarily unavailable",
   DATA_INTEGRITY: "Data error",
   INTERNAL: "Something went wrong",
+  STORAGE_BUDGET: "Workspace storage limit reached",
   ARTIFACT_STORAGE_LOW: "Output storage is low",
   SCRATCH_STORAGE_LOW: "Temporary storage is low",
+  RENDER_SCRATCH_LIMIT: "Render exceeded its storage limit",
 };
 
 export function categoryLabel(category: string | undefined): string {

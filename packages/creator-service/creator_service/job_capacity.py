@@ -33,6 +33,7 @@ from creator_service.storage_policy import (
     ARTIFACT_FILESYSTEM,
     SCRATCH_FILESYSTEM,
     FilesystemLowSpace,
+    JobFilesystem,
 )
 from creator_service.telemetry import get_meter
 
@@ -117,7 +118,7 @@ def _scratch_root(explicit: str | os.PathLike[str] | None) -> str | os.PathLike[
 def _admit(
     task_name: str,
     run_id: int | None,
-    filesystem: str,
+    filesystem: JobFilesystem,
     resolve_root: Callable[[], str | os.PathLike[str]],
     required_bytes: int,
 ) -> None:
@@ -195,7 +196,7 @@ def _record_refusal(
     *,
     task_name: str,
     run_id: int | None,
-    filesystem: str,
+    filesystem: JobFilesystem,
     path: Path,
     free_bytes: int,
     required_bytes: int,

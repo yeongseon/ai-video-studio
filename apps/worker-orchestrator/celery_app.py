@@ -363,7 +363,12 @@ def ensure_broker_epoch() -> BrokerSnapshot:
 
 def _should_record_to_dlq(sender: Any, exception: BaseException | None = None) -> bool:
     from creator_provider.exceptions import ProviderTimeoutError, RateLimitError
+    from creator_service.storage_policy import FilesystemLowSpace
 
+    if isinstance(exception, FilesystemLowSpace):
+        # An expected refusal, logged and counted by the admission check. The user starts the step
+        # again after freeing space; a replay of the refused delivery would only be rejected.
+        return False
     if not isinstance(exception, (ProviderTimeoutError, RateLimitError)):
         return True
 
@@ -392,8 +397,11 @@ def handle_task_failure(
 ) -> None:
     if exception is None:
         return
-    if not _should_record_to_dlq(sender, exception):
-        return
+    from creator_service.storage_policy import FilesystemLowSpace
+
+    record = _should_record_to_dlq(sender, exception)
+    if not record and not isinstance(exception, FilesystemLowSpace):
+        return  # Celery still retries it, so nothing is terminal yet.
 
     if isinstance(task_id, str):
         from worker_loop import run_in_worker_loop
@@ -422,6 +430,8 @@ def handle_task_failure(
                 exc_info=True,
             )
 
+    if not record:
+        return
     task_name = getattr(sender, "name", "unknown_task")
     _record_failed_task_to_dlq(
         task_id=task_id,
