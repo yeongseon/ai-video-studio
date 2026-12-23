@@ -190,6 +190,23 @@ def render_scratch(output: Path, prefix: str) -> Iterator[Path]:
 
 
 @contextmanager
+def staged_output(final: Path) -> Iterator[Path]:
+    """Yield a private path to write `final` through; the caller renames it once it is complete.
+
+    The staging directory stays beside `final` even when RENDER_SCRATCH_DIR is set, because the
+    rename must not cross a filesystem. Its name is the legacy scratch name, so the hard-timeout
+    cleanup and the startup sweep already reclaim one whose Worker was killed.
+    """
+    directory = final.parent / f".render_tmp_{os.getpid()}_{os.urandom(4).hex()}"
+    directory.mkdir(mode=0o700)
+    register_scratch(directory)
+    try:
+        yield directory / final.name
+    finally:
+        cleanup_render_scratch(directory, logger)
+
+
+@contextmanager
 def audio_concat_list(output: Path) -> Iterator[tuple[Path, ConcatWriter]]:
     """Keep the old system-temp file when unset; relocate only transient concat input."""
     if configured_scratch_root() is not None:

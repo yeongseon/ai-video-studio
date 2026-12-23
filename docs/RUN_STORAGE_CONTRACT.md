@@ -367,6 +367,12 @@ file and SFX directory keep their existing system-temp placement. Successful
 and ordinary failed renders retain their existing cleanup behavior. Retained
 legacy `bgm.mp3`, mixed/normalized audio and styled subtitles are artifacts of
 the existing workflow, not transient scratch, and do not move.
+The Worker writes each of these audio files inside a private
+`.render_tmp_<pid>_<8 hex>` directory beside its final name and renames it only
+after its FFmpeg step succeeded, also when `RENDER_SCRATCH_DIR` is set (a rename
+must not cross a filesystem). A killed or capped step therefore leaves no partial
+file under the final name, and the existing timeout cleanup and startup sweep
+reclaim a staging directory whose Worker died.
 
 | Legacy directory kind | Name (`RENDER_SCRATCH_DIR` unset) | Location / mode |
 | --- | --- | --- |

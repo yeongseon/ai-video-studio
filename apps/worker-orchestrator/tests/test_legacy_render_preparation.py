@@ -25,6 +25,7 @@ class RecordingFFmpeg(FFmpegService):
 
     def concatenate_audio(self, audio_paths: list[str], output_path: str) -> Path:
         self.audio_order = audio_paths
+        Path(output_path).write_bytes(b"concatenated")
         return Path(output_path)
 
     def merge_subtitles(self, subtitle_paths: list[str], durations: list[float], output_path: str) -> Path:

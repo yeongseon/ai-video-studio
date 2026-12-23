@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ from creator_domain.sanitize import UnsafePathComponent, validate_artifact_path
 from creator_service.audio_service import AudioService
 from creator_service.ffmpeg_service import FFmpegService
 from creator_service.render_profile import RenderProfile
+from creator_service.render_scratch import staged_output
 from creator_service.render_service import RenderService
 from creator_service.script_service import ScriptService
 from creator_service.subtitle_service import SubtitleService
@@ -48,6 +50,20 @@ class LegacyRequest:
         path = self.path(f"{self.artifact_root}/{self.run_id}/render/{name}")
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
+
+    def intermediate(self, name: str, write: Callable[[str], str | Path]) -> Path:
+        """Publish `name` only once `write` completed it; a killed writer leaves nothing behind.
+
+        `write` receives the path to fill and returns the file to use. Optional audio steps answer
+        with their input instead of raising when they fail, and then nothing is published.
+        """
+        final = self.output(name)
+        with staged_output(final) as staged:
+            produced = Path(write(str(staged)))
+            if produced != staged:
+                return produced
+            os.replace(staged, final)
+        return final
 
 
 class ManifestProfile(BaseModel):
