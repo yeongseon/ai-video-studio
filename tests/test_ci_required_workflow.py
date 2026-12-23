@@ -257,3 +257,24 @@ def test_worker_coverage_selected_for_protected_and_unknown_paths(path: str) -> 
     # Then full validation remains selected and the job consumes that selection.
     assert all(gates.values())
     assert "needs.impact.outputs.worker == 'true'" in selection
+
+
+def _floating_runners(workflow: dict) -> list[str]:
+    """Jobs whose runner is not a named image version, such as `ubuntu-24.04`."""
+    return [
+        name for name, job in workflow["jobs"].items()
+        if re.fullmatch(r"ubuntu-\d{2}\.\d{2}", str(job.get("runs-on"))) is None
+    ]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / ".github/workflows").glob("*.y*ml")), ids=lambda path: path.name)
+def test_every_job_runs_on_a_named_runner_image(path: Path) -> None:
+    # GitHub moved `ubuntu-latest` to an image that a pinned tool does not support (#1131).
+    assert _floating_runners(yaml.safe_load(path.read_text())) == []
+
+
+@pytest.mark.parametrize("label", ["ubuntu-latest", "ubuntu", "${{ matrix.os }}", ["ubuntu-latest"], None])
+def test_a_floating_runner_label_is_rejected(label: object) -> None:
+    workflow = deepcopy(_workflow())
+    workflow["jobs"]["lint"]["runs-on"] = label
+    assert _floating_runners(workflow) == ["lint"]

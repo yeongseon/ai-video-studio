@@ -41,7 +41,7 @@ env:
 jobs:
   wait-for-ci:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Wait for CI lint
         uses: lewagon/wait-on-check-action@v1.3.4
@@ -59,7 +59,7 @@ jobs:
   build-candidate:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'push' }}
     needs: wait-for-ci
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       release_tag: ${{ steps.tags.outputs.release_tag }}
       candidate_tag: ${{ steps.tags.outputs.candidate_tag }}
@@ -118,7 +118,7 @@ jobs:
   trivy-scan:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'push' }}
     needs: build-candidate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +141,7 @@ jobs:
   create-manifest:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'push' }}
     needs: [build-candidate, trivy-scan]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -172,7 +172,7 @@ jobs:
   promote-release:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'push' && needs.trivy-scan.result == 'success' }}
     needs: [build-candidate, trivy-scan, create-manifest]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: docker/login-action@v3
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
@@ -195,7 +195,7 @@ jobs:
   release-preflight:
     if: ${{ always() && vars.DEPLOYMENT_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || needs.promote-release.result == 'success') }}
     needs: [build-candidate, promote-release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       release_tag: ${{ steps.manifest.outputs.release_tag }}
       source_sha: ${{ steps.manifest.outputs.source_sha }}
@@ -258,7 +258,7 @@ jobs:
   migrate-staging:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && (github.event_name == 'push' || github.event.inputs.release_action == 'deploy') }}
     needs: release-preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: staging
     steps:
       - uses: actions/checkout@v4
@@ -280,7 +280,7 @@ jobs:
   deploy-staging:
     if: ${{ always() && vars.DEPLOYMENT_ENABLED == 'true' && needs.release-preflight.result == 'success' && (needs.migrate-staging.result == 'success' || github.event.inputs.release_action == 'rollback') }}
     needs: [release-preflight, migrate-staging]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: staging
     steps:
       - name: Deploy selected digests through approved target
@@ -297,7 +297,7 @@ jobs:
   verify-staging:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' }}
     needs: [release-preflight, deploy-staging]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: staging
     steps:
       - uses: actions/checkout@v4
@@ -341,7 +341,7 @@ jobs:
   migrate-production:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && (github.event_name == 'push' || github.event.inputs.release_action == 'deploy') }}
     needs: [release-preflight, verify-staging]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -363,7 +363,7 @@ jobs:
   deploy-production:
     if: ${{ always() && vars.DEPLOYMENT_ENABLED == 'true' && needs.release-preflight.result == 'success' && needs.verify-staging.result == 'success' && (needs.migrate-production.result == 'success' || github.event.inputs.release_action == 'rollback') }}
     needs: [release-preflight, verify-staging, migrate-production]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production
     steps:
       - name: Deploy selected digests through approved target
@@ -380,7 +380,7 @@ jobs:
   verify-production:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' }}
     needs: [release-preflight, deploy-production]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -424,7 +424,7 @@ jobs:
   downgrade-production:
     if: ${{ vars.DEPLOYMENT_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.release_action == 'db_downgrade' && github.event.inputs.approve_db_downgrade == 'DOWNGRADE' }}
     needs: release-preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production-db-downgrade
     steps:
       - uses: actions/checkout@v4
