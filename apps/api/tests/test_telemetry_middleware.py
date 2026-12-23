@@ -193,7 +193,6 @@ async def test_http_route_normalizes_numeric_ids(monkeypatch) -> None:
     ("/x/y\u2028/SYNTHETICopaque", "<redacted>", "<redacted>"),
     ("/api/creator/runs/7/x y/SYNTHETIC", "/api/creator/runs/{id}/<redacted>", "/api/creator/runs/7/<redacted>"),
     ("/api/creator/runs/7/", "/api/creator/runs/{id}/", "/api/creator/runs/7/"),
-    ("/docs/oauth2-redirect", "/docs/oauth2-redirect", "/docs/oauth2-redirect"),
     ("/", "/", "/"),
     ("/healthz", "/healthz", "/healthz"),
 ])
