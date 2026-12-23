@@ -298,14 +298,26 @@ or format of the secret.
 
 ### CSRF applicability
 
-CSRF protection is **not applicable** to the current creator API because
-authentication uses explicit request headers (`X-API-Key` /
-`Authorization: Bearer`), not cookies or any browser-auto-attached credential.
-A cross-origin page cannot forge those headers, and there are no mutating
-settings endpoints. If creator authentication ever moves to cookie/session
-credentials, or request-time key-mutation endpoints are introduced, CSRF
-protection (or per-request CSRF tokens at the `apps/studio-web/src/api/client.ts`
-choke point) becomes required before enabling them.
+The API itself accepts only explicit request headers (`X-API-Key` /
+`Authorization: Bearer`), which a cross-origin page cannot forge, and never a
+cookie. The Studio proxies change that for the browser: both the nginx proxy and
+the Vite dev proxy attach the configured creator key to the API requests they
+forward, so a page of another site could otherwise make the operator's browser
+send an authenticated write to them. Each proxy therefore refuses cross-origin
+writes before it forwards:
+
+| Proxy | Rule for `POST`, `PUT`, `PATCH`, `DELETE` | Where |
+|-------|-------------------------------------------|-------|
+| nginx (runtime image) | `Origin` must equal the client-visible scheme and `Host`, otherwise 403 | `$csrf_check` on every `/api/` location of `apps/studio-web/nginx.conf.template` |
+| Vite (dev server and `vite preview`) | `Origin` must equal `http://` and `Host`, otherwise 403, on every path | `sameOriginWrites` in `apps/studio-web/vite.config.ts` |
+
+The read-only locations of nginx outside `/api/` (`/health`, `/docs`,
+`/openapi.json`) have no origin check. A missing `Origin` is refused too, so a command-line write must go to the API
+directly with its own key, or send the proxy's origin. The dev server serves plain
+HTTP only; a TLS terminator in front of it is not supported. If creator
+authentication ever moves to cookie or session credentials, per-request CSRF
+tokens (at the `apps/studio-web/src/api/client.ts` choke point) become required
+before enabling them.
 
 ### Trust model note
 
