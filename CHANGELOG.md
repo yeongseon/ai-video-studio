@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- CI and CD run on the named `ubuntu-24.04` runner image instead of `ubuntu-latest`, which GitHub moved to 26.04 where the pinned Playwright cannot install Chromium; a workflow test rejects floating runner labels (#1131).
 - `StorageReadError` is hashable by identity like the other storage exceptions (`eq=False` on its dataclass), so two read failures with the same `kind` are distinct set members instead of raising `unhashable type` (#1122).
 - OpenTelemetry Console and OTLP exports now redact log bodies, derived chained exceptions and string extras before exporting, and redact span exception-event attributes and status descriptions; redaction failures fail closed without changing JSON stream logging or metrics (#1058).
 - The API server process under default Uvicorn import-string CLI startup now uses the shared redacting JSON stream formatter, including chained exceptions; `uvicorn.access` omits query strings and respects `--no-access-log` (#1035). This applies in every environment, not to `--reload` / `--workers` supervisor lines, custom `--log-config`, app-object startup after import, or OpenTelemetry exporters (see #1058; trace-context placement is tracked in #1059).
