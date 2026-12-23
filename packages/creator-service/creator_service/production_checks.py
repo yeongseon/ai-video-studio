@@ -4,7 +4,8 @@ When ``ENVIRONMENT`` is set to ``production`` or ``staging``, critical
 configuration is validated at startup.  Missing or unsafe values cause an
 immediate ``RuntimeError`` so the service never starts in a broken state.
 
-In development (the default), all checks are skipped.
+In development (the default), those checks are skipped. A Worker's free-space floors are parsed in
+every environment, because a malformed one would otherwise fail each media job instead.
 """
 
 from __future__ import annotations
@@ -50,8 +51,19 @@ def _check_database_url(database_url: str, errors: list[str]) -> None:
         errors.append("DATABASE_URL could not be parsed. Check the format.")
 
 
+def _check_worker_floors() -> None:
+    from .job_capacity import JobCapacityPolicy
+
+    try:
+        JobCapacityPolicy.from_env()
+    except ValueError as exc:
+        raise ProductionConfigError(f"Worker configuration error: {exc}") from exc
+
+
 def validate_production_config(*, service_kind: str = "api") -> None:
     """Run safety checks when ``ENVIRONMENT`` is ``production`` or ``staging``."""
+    if service_kind.lower() == "worker":
+        _check_worker_floors()
     environment = os.getenv("ENVIRONMENT", "development").lower()
     if environment not in _CHECKED_ENVIRONMENTS:
         if environment != "development":

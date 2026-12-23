@@ -4,13 +4,15 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
+from typing import Final, Literal, assert_never
 
 from creator_domain.exceptions import ServiceError, ServiceUnavailableError
 
 from .exception_pickling import Reduced, field_values, rebuild_exception
 
-ARTIFACT_FILESYSTEM = "artifact"
-SCRATCH_FILESYSTEM = "scratch"
+type JobFilesystem = Literal["artifact", "scratch"]
+ARTIFACT_FILESYSTEM: Final = "artifact"
+SCRATCH_FILESYSTEM: Final = "scratch"
 
 _MIB = 1024 * 1024
 
@@ -107,11 +109,17 @@ class FilesystemLowSpace(StorageLowWatermark):
     storage and the shortfall and deliberately carries no path.
     """
 
-    filesystem: str
+    filesystem: JobFilesystem
     required_bytes: int
 
     def __str__(self) -> str:
-        label = "Artifact storage" if self.filesystem == ARTIFACT_FILESYSTEM else "Scratch storage"
+        match self.filesystem:
+            case "artifact":
+                label = "Artifact storage"
+            case "scratch":
+                label = "Scratch storage"
+            case unreachable:
+                assert_never(unreachable)
         shortfall = max(self.required_bytes - self.free_bytes, 0)
         return (
             f"{label} has {self.free_bytes // _MIB} MiB free but at least "

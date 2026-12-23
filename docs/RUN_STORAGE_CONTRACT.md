@@ -196,8 +196,8 @@ setting is `0` or negative, which is the default.
 `.env.local.example` enables both for the local server. A floor above a
 filesystem's free space refuses every job, so lower it on a small disk or a small
 `tmpfs` temp directory. Only these two settings are read for this check. A
-malformed value (for example `2GiB`) fails the job with an internal error that
-names the setting; it is never read as zero.
+malformed value (for example `2GiB`) stops the Worker at startup, in every
+environment, with an error that names the setting; it is never read as zero.
 
 The check itself never writes. A disabled check resolves nothing, the artifact
 filesystem is checked before the temp directory is looked up, the temp directory
@@ -232,8 +232,8 @@ What a refusal does:
   resumed.
 - **Log.** The admission check logs one warning per refusal with `filesystem`,
   `free_bytes`, `required_bytes`, `shortfall_bytes`, `task_name`, `run_id` and the
-  measured `path`; failure handling and the dead-letter bookkeeping log
-  separately. The exception text names the storage and the shortfall in MiB and
+  measured `path`; failure handling logs separately. A refusal is expected and is
+  not written to the dead-letter queue. The exception text names the storage and the shortfall in MiB and
   no path.
 - **Metric.** The counter `worker.job.low_space_refusals`, labelled with
   `filesystem` (`artifact` or `scratch`) and `celery.task_name`.

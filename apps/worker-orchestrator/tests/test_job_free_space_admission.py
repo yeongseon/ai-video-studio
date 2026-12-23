@@ -11,8 +11,9 @@ from collections import namedtuple
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
+import celery_app
 import pytest
 from creator_domain.models.stage import RunStage
 from creator_provider.exceptions import ProviderTimeoutError
@@ -404,3 +405,25 @@ def test_every_task_decides_whether_it_needs_free_space() -> None:
     assert len(names) == len(set(names))
     assert dict(declared) == expected
     assert scratch_users == {"render_video", "generate_audio"}
+
+
+@pytest.mark.parametrize("claimed", [True, False], ids=["claimed", "unclaimed"])
+def test_a_refusal_is_finalized_but_not_dead_lettered(monkeypatch: pytest.MonkeyPatch, claimed: bool) -> None:
+    # Given the failure signal of a job that the admission check refused.
+    recorded: list[object] = []
+    finalize = AsyncMock(return_value=False)
+    monkeypatch.setattr(celery_app, "_record_failed_task_to_dlq", lambda **entry: recorded.append(entry))
+    monkeypatch.setattr(celery_app, "_terminal_failure_services", lambda: finalize)
+    sender = SimpleNamespace(
+        name="render_video", max_retries=2,
+        request=SimpleNamespace(retries=0, claim_token="claim" if claimed else None),
+    )
+    refusal = FilesystemLowSpace(incoming_bytes=0, free_bytes=1, filesystem="artifact", required_bytes=2)
+    # When Celery reports it.
+    celery_app.handle_task_failure(sender=sender, task_id="refused", exception=refusal)
+    # Then an expected refusal adds no entry to replay, and its claim still has its safety net.
+    assert recorded == []
+    assert finalize.await_count == int(claimed)
+    # And any other failure is still dead-lettered.
+    celery_app.handle_task_failure(sender=sender, task_id="failed", exception=RuntimeError("failure"))
+    assert len(recorded) == 1
