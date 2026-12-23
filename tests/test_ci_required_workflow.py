@@ -259,6 +259,12 @@ def test_worker_coverage_selected_for_protected_and_unknown_paths(path: str) -> 
     assert "needs.impact.outputs.worker == 'true'" in selection
 
 
+def test_every_validation_job_is_bounded() -> None:
+    # The default limit of a hosted runner is six hours.
+    limits = {name: job.get("timeout-minutes") for name, job in _workflow()["jobs"].items()}
+    assert [name for name, limit in limits.items() if not isinstance(limit, int) or not 0 < limit <= 30] == []
+
+
 def _floating_runners(workflow: dict) -> list[str]:
     """Jobs whose runner is not a named image version, such as `ubuntu-24.04`."""
     return [

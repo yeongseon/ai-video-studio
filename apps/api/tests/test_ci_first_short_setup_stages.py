@@ -62,6 +62,9 @@ def test_dependency_stages_are_named_unconditional_and_fail_fast() -> None:
         assert step.get("name"), step
         assert "if" not in step, step
         assert "continue-on-error" not in step, step
+        # Another shell can drop `-e`, and another directory can install a different project.
+        assert "shell" not in step, step
+        assert "working-directory" not in step, step
         script = str(step["run"])
         assert "||" not in script and ";" not in script.replace("\\;", ""), script
 
@@ -73,5 +76,6 @@ def test_resolved_tool_versions_are_recorded_before_the_runtime_tests() -> None:
     scripts = "\n".join(str(step.get("run", "")) for step in steps[:consumer])
 
     # Then the resolved runtime and media tool versions are visible in the log of every run.
-    for command in ("python3 --version", "node --version", "npm --version", "ffmpeg -version", "nginx -v"):
+    for command in ("python3 --version", "node --version", "npm --version",
+                    "ffmpeg -version", "ffprobe -version", "nginx -v", "pip show playwright"):
         assert command in scripts, command

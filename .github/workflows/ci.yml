@@ -11,6 +11,7 @@ jobs:
   # All jobs run unconditionally on main push (release candidate validation).
   impact:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       docs: ${{ steps.detect.outputs.docs }}
       code: ${{ steps.detect.outputs.code }}
@@ -32,6 +33,7 @@ jobs:
 
   hygiene:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +49,7 @@ jobs:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.docs == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -119,6 +122,7 @@ jobs:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -157,6 +161,7 @@ jobs:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.16-alpine@sha256:0adbf25a9e96d38823bb813f3ac0ed41fadb665c88f1df7fe6dbfb060cbdc106
@@ -232,10 +237,13 @@ jobs:
           pip install basedpyright==1.29.2
           basedpyright apps packages
 
+  # The `worker` gate of scripts/ci_impact.py must stay a superset of what this suite imports
+  # (Worker, API, packages, constraints and this workflow), or a change could skip it (#960).
   test-worker:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.worker == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.16-alpine@sha256:0adbf25a9e96d38823bb813f3ac0ed41fadb665c88f1df7fe6dbfb060cbdc106
@@ -439,6 +447,7 @@ jobs:
     needs: impact
     if: ${{ github.event_name != 'pull_request' || needs.impact.outputs.docker == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Quick Start smoke check without a local env file
@@ -565,6 +574,7 @@ jobs:
       - worker-topology-runtime
       - docker
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Require classifier and every selected validation job
