@@ -158,7 +158,7 @@ async def _run_task_inner(
     config: TaskRunnerConfig,
     execute: Callable[[TaskContext], Awaitable[TaskResult]],
     claim_token: str | None = None,
-    on_claim: Callable[[], None] | None = None,
+    on_claim: Callable[[tuple[str, str] | None], None] | None = None,
 ) -> dict[str, object]:
     """Inner async execution with full lifecycle management."""
     # Reject new work if graceful shutdown is in progress
@@ -170,6 +170,7 @@ async def _run_task_inner(
     # Reset asset version tracking to isolate from import-time loads
     clear_loaded_asset_versions()
     start_time = datetime.now(timezone.utc)
+    earlier_failure: tuple[str, str] | None = None
 
     try:
         existing_task = await _task_tracking_service.storage.get_by_celery_id(task_id)
@@ -192,6 +193,11 @@ async def _run_task_inner(
                 "end_time": end_time.isoformat(),
                 "duration_seconds": 0.0,
             }
+        if existing_task is not None and existing_task.get("status") == "failed":
+            code = existing_task.get("error_code")
+            if isinstance(code, str) and code:
+                # Claiming the row clears its failure; keep it in case this delivery is rejected.
+                earlier_failure = (code, str(existing_task.get("error_message") or ""))
     except SoftTimeLimitExceeded:
         raise
     except Exception:
@@ -233,7 +239,7 @@ async def _run_task_inner(
                     "duration_seconds": 0.0,
                 }
         if start_result is not None and start_result.status == "running" and on_claim is not None:
-            on_claim()
+            on_claim(earlier_failure)
     except SoftTimeLimitExceeded:
         raise
     except Exception:

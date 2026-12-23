@@ -9,9 +9,9 @@ from uuid import uuid4
 from celery.exceptions import Ignore, SoftTimeLimitExceeded
 from creator_provider.exceptions import ProviderTimeoutError, RateLimitError
 from creator_domain.models.stage import RunStage
-from creator_service.storage_policy import FilesystemLowSpace
 
 if TYPE_CHECKING:
+    from creator_service.task_tracking_storage import BillingOutcome
     from tasks.task_runner import TaskContext, TaskResult, TaskRunnerConfig
 
 
@@ -64,8 +64,8 @@ def run_task(
     task_id = str(getattr(request, "id", None) or f"run-{validated_run_id}")
     safe_failure_stages = config.safe_failure_stages or config.safe_stages
     billing_outcome = runner.BillingOutcome.NOT_STARTED
-    execution_entered = False
     claimed = False
+    reclaimed_failure: tuple[str, str] | None = None
     from creator_service.task_tracking_service import TaskTrackingService
 
     claim_token = None
@@ -78,17 +78,24 @@ def run_task(
         )
         setattr(request, "claim_token", claim_token)
 
-    def mark_claimed() -> None:
-        nonlocal claimed
+    def mark_claimed(earlier_failure: tuple[str, str] | None) -> None:
+        nonlocal claimed, reclaimed_failure
         claimed = True
+        reclaimed_failure = earlier_failure
 
-    def cancel_owned() -> None:
+    def finalize_unstarted() -> None:
+        """End the reservation of a delivery that did not reach the provider.
+
+        An earlier delivery of the same task may have authorized a provider attempt before Celery
+        retried it, so the durable attempt history decides: settle if any attempt exists,
+        otherwise cancel unbilled.
+        """
         from creator_service.usage_service import usage_service
 
         try:
-            runner.run_in_worker_loop(usage_service.cancel_owned(task_id))
+            runner.run_in_worker_loop(usage_service.finalize_revoked_owned(task_id))
         except Exception:
-            runner.logger.warning("Failed to cancel owned quota reservation", exc_info=True)
+            runner.logger.warning("Failed to finalize owned quota reservation", exc_info=True)
 
     async def settle_owned_in_worker_loop(*, billable_unknown: bool = False) -> None:
         from creator_service.usage_service import usage_service
@@ -108,9 +115,23 @@ def run_task(
         except Exception:
             runner.logger.warning("Failed to settle owned quota reservation", exc_info=True)
 
+    def finalize_owned() -> None:
+        match billing_outcome:
+            case runner.BillingOutcome.NOT_STARTED:
+                finalize_unstarted()
+            case runner.BillingOutcome.ACCOUNTED:
+                settle_owned()
+            case runner.BillingOutcome.UNKNOWN:
+                settle_owned(billable_unknown=True)
+
+    def storage_billing_outcome() -> BillingOutcome | None:
+        """The outcome for the storage finalizer, where None means the attempt history decides."""
+        if billing_outcome is runner.BillingOutcome.NOT_STARTED:
+            return None
+        return billing_outcome
+
     async def execute_owned(ctx: TaskContext) -> TaskResult:
-        nonlocal billing_outcome, execution_entered
-        execution_entered = True
+        nonlocal billing_outcome
         ctx.delivery_attempt = getattr(celery_self.request, "retries", 0)
         try:
             return await execute(ctx)
@@ -129,15 +150,24 @@ def run_task(
         return runner.run_in_worker_loop(execute_and_settle())
     except runner.StageGuardError:
         try:
-            if claim_token is not None:
-                runner.run_in_worker_loop(
-                    runner._task_tracking_service.mark_rejected_if_claimed(task_id, claim_token)
+            tracking = runner._task_tracking_service
+            if reclaimed_failure is not None:
+                # The claim cleared a failure this task had already recorded. A redelivery that may
+                # not run adds nothing to it, so the reason the user needs is put back.
+                code, message = reclaimed_failure
+                rejection = (
+                    tracking.mark_failed_if_claimed(task_id, claim_token, code, message)
+                    if claim_token is not None
+                    else tracking.mark_failed_if_running(task_id, code, message)
                 )
+            elif claim_token is not None:
+                rejection = tracking.mark_rejected_if_claimed(task_id, claim_token)
             else:
-                runner.run_in_worker_loop(runner._task_tracking_service.mark_rejected(task_id, "stage_guard"))
+                rejection = tracking.mark_rejected(task_id, "stage_guard")
+            runner.run_in_worker_loop(rejection)
         except Exception:
             runner.logger.warning("Failed to record task rejection", exc_info=True)
-        cancel_owned()
+        finalize_unstarted()
         if config.raise_on_stage_guard:
             raise
         raise Ignore()
@@ -158,7 +188,7 @@ def run_task(
                         runner._run_service.storage,
                         validated_run_id,
                         safe_failure_stages,
-                        billing_outcome,
+                        storage_billing_outcome(),
                     )
                 )
             except Exception:
@@ -168,13 +198,7 @@ def run_task(
                 raise
         elif not claimed:
             raise
-        match billing_outcome:
-            case runner.BillingOutcome.NOT_STARTED:
-                pass
-            case runner.BillingOutcome.ACCOUNTED:
-                settle_owned()
-            case runner.BillingOutcome.UNKNOWN:
-                settle_owned(billable_unknown=True)
+        finalize_owned()
         raise
     except Ignore:
         raise
@@ -214,23 +238,12 @@ def run_task(
                 runner.logger.warning("Failed to record task failure", exc_info=True)
             if claim_token is not None and outcome is None:
                 raise
-            match billing_outcome:
-                case runner.BillingOutcome.NOT_STARTED:
-                    cancel_owned()
-                case runner.BillingOutcome.ACCOUNTED:
-                    settle_owned()
-                case runner.BillingOutcome.UNKNOWN:
-                    settle_owned(billable_unknown=True)
+            finalize_owned()
             raise
-        # A refusal before execution says nothing about this task's spend: an earlier delivery may
-        # have authorized and started a provider attempt before Celery retried it. Let the durable
-        # attempt history decide (settle if any attempt exists, otherwise cancel) instead of
-        # assuming this delivery's empty local state means "nothing was started".
-        history_decides = isinstance(exc, FilesystemLowSpace) and not execution_entered
         try:
             from creator_service.usage_service import usage_service
 
-            runner.run_in_worker_loop(
+            finalized = runner.run_in_worker_loop(
                 runner._handle_general_failure(
                     task_id,
                     validated_run_id,
@@ -239,9 +252,13 @@ def run_task(
                     exc,
                     usage_service.storage,
                     claim_token,
-                    None if history_decides else billing_outcome,
+                    storage_billing_outcome(),
                 )
             )
+            if claim_token is None and finalized:
+                # A claimed delivery ends its reservation in the transaction above; the
+                # compatibility path without a claim token has to do it here.
+                finalize_owned()
         except Exception:
             runner.logger.exception("Failed error cleanup for run %d", validated_run_id)
         raise
