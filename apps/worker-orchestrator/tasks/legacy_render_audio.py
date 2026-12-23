@@ -56,8 +56,9 @@ async def prepare_audio(
             durations[section] = ffmpeg.get_audio_duration(audio_paths[section])
         except (OSError, RuntimeError, ValueError, KeyError, SubprocessError):
             durations[section] = 5.0
-    audio = request.output("audio_concat.wav")
-    ffmpeg.concatenate_audio([audio_paths[section] for section in ordered], str(audio))
+    audio = request.intermediate("audio_concat.wav", lambda staged: ffmpeg.concatenate_audio(
+        [audio_paths[section] for section in ordered], staged,
+    ))
     scene_durations = [durations[section] for section in ordered][:len(manifest.scenes)]
     scene_durations.extend([5.0] * (len(manifest.scenes) - len(scene_durations)))
     subs_by_section = {s.section_id: s for s in reversed(paragraph_subtitles) if s.section_id}

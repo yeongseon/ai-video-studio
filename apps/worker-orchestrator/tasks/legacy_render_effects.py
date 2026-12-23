@@ -30,10 +30,13 @@ def mix_effects(request: LegacyRequest, inputs: AudioInputs, plan: VisualPlan | 
         return None
     qp = resolve_quality_profile(request.profile_name)
     try:
-        bgm = request.output("bgm.mp3")
-        bgm_service.generate_ambient_bgm(sum(inputs.durations), str(bgm), mood=qp.bgm_mood)
-        mixed = request.output("audio_mixed.mp3")
-        bgm_service.mix_audio_with_bgm(str(audio), str(bgm), str(mixed), bgm_volume=qp.bgm_volume)
+        narration = audio
+        bgm = request.intermediate("bgm.mp3", lambda staged: bgm_service.generate_ambient_bgm(
+            sum(inputs.durations), staged, mood=qp.bgm_mood,
+        ))
+        mixed = request.intermediate("audio_mixed.mp3", lambda staged: bgm_service.mix_audio_with_bgm(
+            str(narration), str(bgm), staged, bgm_volume=qp.bgm_volume,
+        ))
         audio = mixed
         if qp.sfx_enabled:
             try:
@@ -47,15 +50,16 @@ def mix_effects(request: LegacyRequest, inputs: AudioInputs, plan: VisualPlan | 
                     if index == climax_index(plan, len(inputs.durations)) and len(inputs.durations) >= 4:
                         timestamps.append((cursor + duration * 0.5, qp.sfx_climax_type))
                     cursor += duration
-                audio = Path(bgm_service.mix_sfx_at_timestamps(
-                    str(audio), timestamps, str(request.output("audio_sfx.mp3")), sfx_volume=qp.sfx_volume,
+                audio = request.intermediate("audio_sfx.mp3", lambda staged: bgm_service.mix_sfx_at_timestamps(
+                    str(mixed), timestamps, staged, sfx_volume=qp.sfx_volume,
                 ))
             except _OPTIONAL_FAILURES:
                 logger.warning("SFX mixing failed for run %d", request.run_id, exc_info=True)
         if qp.loudnorm_enabled:
+            loud = audio
             try:
-                audio = Path(bgm_service.normalize_loudness(
-                    str(audio), str(request.output("audio_normalized.mp3")),
+                audio = request.intermediate("audio_normalized.mp3", lambda staged: bgm_service.normalize_loudness(
+                    str(loud), staged,
                     target_lufs=qp.loudnorm_target_lufs, true_peak=qp.loudnorm_true_peak,
                 ))
             except _OPTIONAL_FAILURES:
