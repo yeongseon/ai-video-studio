@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 from billiard.exceptions import SoftTimeLimitExceeded
 from creator_provider.exceptions import ProviderTimeoutError
+from creator_service.actionable_errors import failure_summary_from_code
 from creator_service.postgres_task_tracking_storage import PostgresTaskTrackingStorage
 from creator_service.postgres_usage_storage import PostgresUsageStorage
 from creator_service.usage_service import InMemoryUsageStorage, UsageService
@@ -168,9 +169,29 @@ def test_a_rejected_redelivery_keeps_the_recorded_failure(runner_case: RunnerCas
     # Then the user still sees why the task failed.
     [task] = run_in_worker_loop(runner_case.tracking.list_run_tasks(runner_case.run_id))
     assert (task.status, task.error_code, task.error_message) == (
-        "failed", recorded.error_code, recorded.error_message,
+        "rejected", recorded.error_code, recorded.error_message,
     )
+    assert failure_summary_from_code(task.error_code) is not None
     assert task.finished_at is not None
+
+
+def test_a_rejected_redelivery_cannot_run_after_the_run_is_restarted(runner_case: RunnerCase) -> None:
+    # Given a failed task whose redelivery was rejected.
+    with pytest.raises(RuntimeError):
+        task_runner.run_task(
+            runner_case.delivery(), runner_case.run_id, runner_case.config, _raising(RuntimeError("failure")),
+        )
+    with pytest.raises(task_runner.StageGuardError):
+        task_runner.run_task(runner_case.delivery(), runner_case.run_id, runner_case.config, _never)
+    # When the user restarts the run and one more duplicate of the old task arrives.
+    run_in_worker_loop(runner_case.runs.storage.update_run(
+        runner_case.run_id, {"current_stage": "SCRIPT_GENERATING", "status": "running"},
+    ))
+    result = task_runner.run_task(runner_case.delivery(), runner_case.run_id, runner_case.config, _never)
+    # Then it is skipped, and the restarted run belongs to its new task alone.
+    assert result["idempotent_skip"] is True
+    run = run_in_worker_loop(runner_case.runs.storage.get_run(runner_case.run_id))
+    assert (run["current_stage"], run["status"]) == ("SCRIPT_GENERATING", "running")
 
 
 def test_a_failed_task_is_still_reclaimed_by_a_retried_delivery(runner_case: RunnerCase) -> None:

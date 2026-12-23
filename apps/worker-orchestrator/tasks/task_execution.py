@@ -152,13 +152,13 @@ def run_task(
         try:
             tracking = runner._task_tracking_service
             if reclaimed_failure is not None:
-                # The claim cleared a failure this task had already recorded. A redelivery that may
-                # not run adds nothing to it, so the reason the user needs is put back.
+                # The claim cleared a failure this task had already recorded; keep its reason for
+                # the user. The status stays `rejected`, which no later duplicate can claim.
                 code, message = reclaimed_failure
                 rejection = (
-                    tracking.mark_failed_if_claimed(task_id, claim_token, code, message)
+                    tracking.mark_rejected_if_claimed(task_id, claim_token, code, message)
                     if claim_token is not None
-                    else tracking.mark_failed_if_running(task_id, code, message)
+                    else tracking.mark_rejected(task_id, message, code)
                 )
             elif claim_token is not None:
                 rejection = tracking.mark_rejected_if_claimed(task_id, claim_token)
